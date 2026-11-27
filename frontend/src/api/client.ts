@@ -12,10 +12,12 @@ const KNOWN_ERROR_CODES = new Set<ErrorCode>([
   "DUPLICATE_COD_MODELO",
   "DUPLICATE_CODIGO_ACABAMENTO",
   "DUPLICATE_NODE_NAME",
+  "DUPLICATE_SUBCONJUNTO_NOME",
   "ACABAMENTO_IN_USE",
   "INVALID_GLB",
   "GLB_NO_GEOMETRY",
   "GLB_DRACO_UNSUPPORTED",
+  "INVALID_USDZ",
   "PAYLOAD_TOO_LARGE",
   "INVALID_STATE_TRANSITION",
   "INVALID_CATEGORY_ATTRIBUTES",
@@ -112,6 +114,10 @@ function resolveRequestUrl(path: string): string {
   }
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   return `${API_BASE_URL}${normalizedPath}`;
+}
+
+export function resolveApiUrl(path: string): string {
+  return resolveRequestUrl(path);
 }
 
 /**

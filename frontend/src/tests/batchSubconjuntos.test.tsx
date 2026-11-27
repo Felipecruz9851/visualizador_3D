@@ -23,6 +23,7 @@ vi.mock("@react-three/fiber", async () => {
     useThree: () => ({
       camera: new three.PerspectiveCamera(),
       size: { width: 1000, height: 700 },
+      invalidate: vi.fn(),
     }),
   };
 });
@@ -38,6 +39,10 @@ vi.mock("@react-three/drei", async () => {
   return {
     useGLTF,
     OrbitControls: () => null,
+    Environment: ({ children }: { children?: React.ReactNode }) => (
+      <>{children ?? null}</>
+    ),
+    Lightformer: () => null,
   };
 });
 

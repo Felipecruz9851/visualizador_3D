@@ -32,8 +32,10 @@ def ensure_database_migrated(database_url: str, bind_engine: Engine) -> None:
         return
 
     if is_memory_sqlite:
-        with bind_engine.begin() as conn:
+        with bind_engine.connect() as conn:
             cfg.attributes["connection"] = conn
             command.upgrade(cfg, "head")
+            if conn.in_transaction():
+                conn.commit()
     else:
         command.upgrade(cfg, "head")

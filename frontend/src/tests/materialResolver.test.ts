@@ -296,4 +296,128 @@ describe("grainOrientation & materialResolver", () => {
     });
     expect(originalMaterialMap.get(meshWithNative)).toBe(nativeMat);
   });
+
+  it("loads USDZ PBR textures once and clones synchronized UV transforms per part without mutating base textures", async () => {
+    const loadedByUrl = new Map<string, THREE.Texture>();
+    const loadTextureMock = vi.fn(async (url: string) => {
+      const tex = new THREE.Texture();
+      loadedByUrl.set(url, tex);
+      return tex;
+    });
+
+    const usdzResolver = new MaterialResolver({ loadTexture: loadTextureMock });
+    let updatesCount = 0;
+    const unsub = usdzResolver.subscribe(() => {
+      updatesCount += 1;
+    });
+
+    const usdzFinish: AcabamentoSummary = {
+      id: "acab-usdz-1",
+      codigo_acabamento: "MAD-USDZ",
+      categoria: "madeira",
+      descricao: "Nogueira USDZ",
+      cor_hex: "#7A5230",
+      codigo_lamina: "LAM-NOG",
+      cor_codigo: null,
+      brilho: null,
+      textura: null,
+      codigo_tecido: null,
+      parametros_visuais: null,
+      possui_material_usdz: true,
+      material_usdz_versao: 1,
+      material_pbr: {
+        shader_type: "UsdPreviewSurface",
+        material_name: "Nogueira",
+        tile_width_mm: 1000,
+        tile_height_mm: 1000,
+        default_scale_u: 1,
+        default_scale_v: 1,
+        default_rotation_graus: 0,
+        scalars: { diffuse_hex: "#7A5230", roughness: 0.45, metalness: 0.05 },
+        maps: {
+          map: {
+            url: "/api/v1/acabamentos/acab-usdz-1/material-assets/map.png?v=1",
+            mime_type: "image/png",
+            width: 512,
+            height: 512,
+            color_space: "srgb",
+            wrap_s: "repeat",
+            wrap_t: "repeat",
+          },
+          normalMap: {
+            url: "/api/v1/acabamentos/acab-usdz-1/material-assets/normal.png?v=1",
+            mime_type: "image/png",
+            width: 512,
+            height: 512,
+            color_space: "linear",
+            wrap_s: "repeat",
+            wrap_t: "repeat",
+          },
+          aoMap: {
+            url: "/api/v1/acabamentos/acab-usdz-1/material-assets/ao.png?v=1",
+            mime_type: "image/png",
+            width: 512,
+            height: 512,
+            color_space: "linear",
+            wrap_s: "repeat",
+            wrap_t: "repeat",
+          },
+        },
+        warnings: [],
+      },
+    };
+
+    const meshA = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.03, 1.0));
+    const meshB = new THREE.Mesh(new THREE.BoxGeometry(2.0, 0.03, 1.0));
+
+    const pecaA = makePecaWithAcabamento(usdzFinish, {
+      sentido_veio: "comprimento",
+      angulo_veio_graus: 0,
+    });
+    pecaA.atributos!.escala_textura_u = 2.0;
+    pecaA.atributos!.escala_textura_v = 3.0;
+    pecaA.atributos!.rotacao_textura_graus = 90;
+    pecaA.atributos!.usar_projecao_planar = true;
+
+    const pecaB = makePecaWithAcabamento(usdzFinish, {
+      sentido_veio: "comprimento",
+      angulo_veio_graus: 0,
+    });
+    pecaB.atributos!.escala_textura_u = 0.5;
+    pecaB.atributos!.escala_textura_v = 0.5;
+    pecaB.atributos!.rotacao_textura_graus = 0;
+
+    const resA = usdzResolver.applyMaterialToMesh(meshA, pecaA);
+    const resB = usdzResolver.applyMaterialToMesh(meshB, pecaB);
+    expect(resA.usedUvFallback).toBe(true);
+    expect(resB.usedUvFallback).toBe(false);
+
+    // Wait for async texture loads to resolve
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(loadTextureMock).toHaveBeenCalledTimes(3);
+    expect(updatesCount).toBeGreaterThanOrEqual(3);
+
+    const matA = meshA.material as THREE.MeshPhysicalMaterial;
+    const matB = meshB.material as THREE.MeshPhysicalMaterial;
+    expect(matA.map).not.toBe(matB.map);
+    expect(matA.map!.repeat.toArray()).toEqual([2, 3]);
+    expect(matA.normalMap!.repeat.toArray()).toEqual([2, 3]);
+    expect(matA.map!.rotation).toBeCloseTo(Math.PI / 2);
+    expect(matA.normalMap!.rotation).toBeCloseTo(Math.PI / 2);
+    expect(matA.aoMap!.channel).toBe(0);
+    expect(matB.map!.repeat.toArray()).toEqual([0.5, 0.5]);
+    expect(matB.map!.rotation).toBeCloseTo(0);
+
+    // Verify metric UV projection on meshA (2.0m x 1.0m on 1.0m tile gives max U=2, max V=1)
+    const uvAttr = meshA.geometry.getAttribute("uv") as THREE.BufferAttribute;
+    let maxU = 0;
+    for (let i = 0; i < uvAttr.count; i += 1) {
+      maxU = Math.max(maxU, uvAttr.getX(i));
+    }
+    expect(maxU).toBeCloseTo(2.0);
+
+    unsub();
+    usdzResolver.dispose();
+  });
 });

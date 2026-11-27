@@ -8,6 +8,13 @@ export interface VisibleBounds {
   visibleCount: number;
 }
 
+export interface UvPreviewOverride {
+  escala_textura_u: number;
+  escala_textura_v: number;
+  rotacao_textura_graus: number;
+  usar_projecao_planar: boolean;
+}
+
 export interface ViewerState {
   activeModeloId: string | null;
   selectedPecaId: string | null;
@@ -21,6 +28,7 @@ export interface ViewerState {
   showAxisIndicator: boolean;
   cameraResetNonce: number;
   visibleBounds: VisibleBounds | null;
+  uvPreviewOverrides: Record<string, UvPreviewOverride>;
 }
 
 export interface ViewerActions {
@@ -42,6 +50,8 @@ export interface ViewerActions {
   toggleAxisIndicator: () => void;
   triggerCameraReset: () => void;
   setVisibleBounds: (bounds: VisibleBounds | null) => void;
+  setUvPreviewOverride: (pecaId: string, override: UvPreviewOverride) => void;
+  clearUvPreviewOverride: (pecaId: string) => void;
   resetViewerState: () => void;
 }
 
@@ -60,6 +70,7 @@ export const INITIAL_VIEWER_STATE: ViewerState = {
   showAxisIndicator: false,
   cameraResetNonce: 0,
   visibleBounds: null,
+  uvPreviewOverrides: {},
 };
 
 /**
@@ -100,6 +111,7 @@ export const useViewerStore = create<ViewerStore>((set) => ({
         isolatedPecaId: null,
         displayUnit: modelo.unidade_medida,
         visibleBounds: isSameModelo ? state.visibleBounds : null,
+        uvPreviewOverrides: isSameModelo ? state.uvPreviewOverrides : {},
       };
     }),
 
@@ -182,6 +194,24 @@ export const useViewerStore = create<ViewerStore>((set) => ({
     set((state) => ({ cameraResetNonce: state.cameraResetNonce + 1 })),
 
   setVisibleBounds: (bounds) => set({ visibleBounds: bounds }),
+
+  setUvPreviewOverride: (pecaId, override) =>
+    set((state) => ({
+      uvPreviewOverrides: {
+        ...state.uvPreviewOverrides,
+        [pecaId]: override,
+      },
+    })),
+
+  clearUvPreviewOverride: (pecaId) =>
+    set((state) => {
+      if (!(pecaId in state.uvPreviewOverrides)) {
+        return state;
+      }
+      const next = { ...state.uvPreviewOverrides };
+      delete next[pecaId];
+      return { uvPreviewOverrides: next };
+    }),
 
   resetViewerState: () => set({ ...INITIAL_VIEWER_STATE }),
 }));

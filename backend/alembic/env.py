@@ -49,18 +49,41 @@ def run_migrations_offline() -> None:
         context.run_migrations()
 
 
+def _set_sqlite_foreign_keys(connection: Connection, enabled: bool) -> None:
+    """Toggle SQLite PRAGMA foreign_keys via DBAPI cursor outside any active transaction."""
+    if connection.dialect.name != "sqlite" or connection.in_transaction():
+        return
+    raw_conn = getattr(connection.connection, "dbapi_connection", None)
+    if raw_conn is None:
+        return
+    cursor = raw_conn.cursor()
+    try:
+        cursor.execute(f"PRAGMA foreign_keys={'ON' if enabled else 'OFF'};")
+    finally:
+        cursor.close()
+
+
 def _configure_and_run_online(connection: Connection) -> None:
     dialect_name = connection.dialect.name
-    context.configure(
-        connection=connection,
-        target_metadata=target_metadata,
-        render_as_batch=(dialect_name == "sqlite"),
-        compare_type=True,
-        compare_server_default=True,
-    )
+    toggled_sqlite_fk = dialect_name == "sqlite" and not connection.in_transaction()
+    if toggled_sqlite_fk:
+        _set_sqlite_foreign_keys(connection, False)
+    try:
+        context.configure(
+            connection=connection,
+            target_metadata=target_metadata,
+            render_as_batch=(dialect_name == "sqlite"),
+            compare_type=True,
+            compare_server_default=True,
+        )
 
-    with context.begin_transaction():
-        context.run_migrations()
+        with context.begin_transaction():
+            context.run_migrations()
+    finally:
+        if toggled_sqlite_fk:
+            if connection.in_transaction():
+                connection.commit()
+            _set_sqlite_foreign_keys(connection, True)
 
 
 def run_migrations_online() -> None:

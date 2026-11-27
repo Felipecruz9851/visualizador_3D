@@ -688,6 +688,93 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /api/v1/acabamentos/{acabamento_id}/material-usdz:
+    parameters:
+      - $ref: "#/components/parameters/AcabamentoId"
+    put:
+      tags: [Acabamentos]
+      summary: Enviar ou substituir pacote de material PBR (.usdz) do acabamento
+      operationId: uploadAcabamentoMaterialUsdz
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              required: [arquivo_usdz]
+              properties:
+                arquivo_usdz:
+                  type: string
+                  format: binary
+                atualizar_cor_hex:
+                  type: boolean
+                  default: false
+      responses:
+        "200":
+          description: Pacote .usdz validado, extraído e vinculado ao acabamento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Acabamentos]
+      summary: Remover pacote de material PBR (.usdz) vinculado ao acabamento
+      operationId: deleteAcabamentoMaterialUsdz
+      responses:
+        "200":
+          description: Pacote .usdz removido do acabamento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/acabamentos/{acabamento_id}/material-assets/{asset_name}:
+    parameters:
+      - $ref: "#/components/parameters/AcabamentoId"
+      - name: asset_name
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: v
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+    get:
+      tags: [Acabamentos]
+      summary: Baixar textura PBR extraída, preview ou arquivo .usdz de um acabamento
+      operationId: getAcabamentoMaterialAsset
+      responses:
+        "200":
+          description: Binário do asset PBR ou arquivo .usdz original
+          content:
+            image/png:
+              schema:
+                type: string
+                format: binary
+            model/vnd.usdz+zip:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
 components:
   parameters:
     ModeloId:
@@ -818,6 +905,7 @@ components:
         - INVALID_GLB
         - GLB_NO_GEOMETRY
         - GLB_DRACO_UNSUPPORTED
+        - INVALID_USDZ
         - PAYLOAD_TOO_LARGE
         - INVALID_STATE_TRANSITION
         - INVALID_CATEGORY_ATTRIBUTES
@@ -1242,6 +1330,24 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SentidoTrama"
             - type: "null"
+        escala_textura_u:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        escala_textura_v:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        rotacao_textura_graus:
+          type: number
+          minimum: -180
+          maximum: 180
+          default: 0
+        usar_projecao_planar:
+          type: boolean
+          default: false
         observacao_visual:
           type: [string, "null"]
           maxLength: 255
@@ -1274,6 +1380,24 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SentidoTrama"
             - type: "null"
+        escala_textura_u:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        escala_textura_v:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        rotacao_textura_graus:
+          type: number
+          minimum: -180
+          maximum: 180
+          default: 0
+        usar_projecao_planar:
+          type: boolean
+          default: false
         observacao_visual:
           type: [string, "null"]
           maxLength: 255
@@ -1404,6 +1528,24 @@ components:
           oneOf:
             - $ref: "#/components/schemas/SentidoTrama"
             - type: "null"
+        escala_textura_u:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        escala_textura_v:
+          type: number
+          minimum: 0.05
+          maximum: 100
+          default: 1
+        rotacao_textura_graus:
+          type: number
+          minimum: -180
+          maximum: 180
+          default: 0
+        usar_projecao_planar:
+          type: boolean
+          default: false
         observacao_visual:
           type: [string, "null"]
           maxLength: 255
@@ -1686,6 +1828,92 @@ components:
             - $ref: "#/components/schemas/ParametrosVisuais"
             - type: "null"
 
+    MaterialPbrMapAsset:
+      type: object
+      additionalProperties: false
+      required: [url, width, height, color_space]
+      properties:
+        url:
+          type: string
+        mime_type:
+          type: string
+          default: image/png
+        width:
+          type: integer
+          minimum: 1
+        height:
+          type: integer
+          minimum: 1
+        color_space:
+          type: string
+          enum: [srgb, linear]
+        wrap_s:
+          type: string
+          enum: [repeat, clamp, mirror]
+          default: repeat
+        wrap_t:
+          type: string
+          enum: [repeat, clamp, mirror]
+          default: repeat
+
+    MaterialPbrScalars:
+      type: object
+      additionalProperties: false
+      properties:
+        diffuse_hex:
+          type: [string, "null"]
+        roughness:
+          type: [number, "null"]
+        metalness:
+          type: [number, "null"]
+        clearcoat:
+          type: [number, "null"]
+        clearcoat_roughness:
+          type: [number, "null"]
+        ior:
+          type: [number, "null"]
+        opacity:
+          type: [number, "null"]
+        emissive_hex:
+          type: [string, "null"]
+
+    MaterialPbrSummary:
+      type: object
+      additionalProperties: false
+      required:
+        - shader_type
+        - material_name
+        - tile_width_mm
+        - tile_height_mm
+        - default_scale_u
+        - default_scale_v
+        - default_rotation_graus
+      properties:
+        shader_type:
+          type: string
+        material_name:
+          type: string
+        tile_width_mm:
+          type: number
+        tile_height_mm:
+          type: number
+        default_scale_u:
+          type: number
+        default_scale_v:
+          type: number
+        default_rotation_graus:
+          type: number
+        scalars:
+          $ref: "#/components/schemas/MaterialPbrScalars"
+        maps:
+          type: object
+          additionalProperties:
+            $ref: "#/components/schemas/MaterialPbrMapAsset"
+        warnings:
+          type: array
+          items:
+            type: string
+
     AcabamentoSummaryFields:
       type: object
       required: [id, codigo_acabamento, categoria, descricao, cor_hex]
@@ -1718,6 +1946,23 @@ components:
         parametros_visuais:
           oneOf:
             - $ref: "#/components/schemas/ParametrosVisuais"
+            - type: "null"
+        possui_material_usdz:
+          type: boolean
+          default: false
+        material_usdz_nome_original:
+          type: [string, "null"]
+        material_usdz_tamanho_bytes:
+          type: [integer, "null"]
+        material_usdz_versao:
+          type: integer
+          minimum: 0
+          default: 0
+        material_preview_url:
+          type: [string, "null"]
+        material_pbr:
+          oneOf:
+            - $ref: "#/components/schemas/MaterialPbrSummary"
             - type: "null"
 
     AcabamentoSummary:

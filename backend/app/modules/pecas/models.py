@@ -235,6 +235,30 @@ class PecaAtributo3D(Base):
         default=None,
     )
     sentido_trama: Mapped[str | None] = mapped_column(String(16), nullable=True, default=None)
+    escala_textura_u: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4),
+        nullable=False,
+        default=Decimal("1.0000"),
+        server_default=text("1.0000"),
+    )
+    escala_textura_v: Mapped[Decimal] = mapped_column(
+        Numeric(8, 4),
+        nullable=False,
+        default=Decimal("1.0000"),
+        server_default=text("1.0000"),
+    )
+    rotacao_textura_graus: Mapped[Decimal] = mapped_column(
+        Numeric(6, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0.00"),
+    )
+    usar_projecao_planar: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=sa.false(),
+    )
     observacao_visual: Mapped[str | None] = mapped_column(String(255), nullable=True, default=None)
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
@@ -266,6 +290,18 @@ class PecaAtributo3D(Base):
         CheckConstraint(
             "sentido_trama IS NULL OR sentido_trama IN ('padrao', 'rotacionado_90')",
             name="sentido_trama",
+        ),
+        CheckConstraint(
+            "escala_textura_u >= 0.05 AND escala_textura_u <= 100.0",
+            name="escala_u_range",
+        ),
+        CheckConstraint(
+            "escala_textura_v >= 0.05 AND escala_textura_v <= 100.0",
+            name="escala_v_range",
+        ),
+        CheckConstraint(
+            "rotacao_textura_graus >= -180.0 AND rotacao_textura_graus <= 180.0",
+            name="rotacao_textura_range",
         ),
         Index("ix_peca_atributos_3d_acabamento_id", "acabamento_id"),
     )

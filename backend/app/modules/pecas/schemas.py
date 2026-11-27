@@ -123,6 +123,10 @@ class PecaAtributosUpsertRequest(BaseModel):
     sentido_veio: SentidoVeio | None = None
     angulo_veio_graus: float | None = Field(default=None, ge=-180.0, le=180.0)
     sentido_trama: SentidoTrama | None = None
+    escala_textura_u: float = Field(default=1.0, ge=0.05, le=100.0)
+    escala_textura_v: float = Field(default=1.0, ge=0.05, le=100.0)
+    rotacao_textura_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
+    usar_projecao_planar: bool = False
     observacao_visual: NullableText = Field(default=None, max_length=255)
 
 
@@ -141,6 +145,10 @@ class PecaAtributosBatchUpsertRequest(BaseModel):
     sentido_veio: SentidoVeio | None = None
     angulo_veio_graus: float | None = Field(default=None, ge=-180.0, le=180.0)
     sentido_trama: SentidoTrama | None = None
+    escala_textura_u: float = Field(default=1.0, ge=0.05, le=100.0)
+    escala_textura_v: float = Field(default=1.0, ge=0.05, le=100.0)
+    rotacao_textura_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
+    usar_projecao_planar: bool = False
     observacao_visual: NullableText = Field(default=None, max_length=255)
 
     @model_validator(mode="after")
@@ -177,8 +185,43 @@ class PecaAtributosResponse(BaseModel):
     sentido_veio: SentidoVeio | None = None
     angulo_veio_graus: float | None = None
     sentido_trama: SentidoTrama | None = None
+    escala_textura_u: float = 1.0
+    escala_textura_v: float = 1.0
+    rotacao_textura_graus: float = 0.0
+    usar_projecao_planar: bool = False
     observacao_visual: str | None = None
     updated_at: datetime
+
+    @classmethod
+    def from_orm_model(cls, atributos: Any) -> "PecaAtributosResponse":
+        """Build PecaAtributosResponse including USDZ PBR manifest and UV transform fields."""
+        return cls(
+            id=atributos.id,
+            peca_id=atributos.peca_id,
+            acabamento_id=atributos.acabamento_id,
+            acabamento=AcabamentoSummary.from_orm_model(atributos.acabamento),
+            sentido_veio=(
+                SentidoVeio(atributos.sentido_veio)
+                if atributos.sentido_veio is not None
+                else None
+            ),
+            angulo_veio_graus=(
+                float(atributos.angulo_veio_graus)
+                if atributos.angulo_veio_graus is not None
+                else None
+            ),
+            sentido_trama=(
+                SentidoTrama(atributos.sentido_trama)
+                if atributos.sentido_trama is not None
+                else None
+            ),
+            escala_textura_u=float(getattr(atributos, "escala_textura_u", 1.0) or 1.0),
+            escala_textura_v=float(getattr(atributos, "escala_textura_v", 1.0) or 1.0),
+            rotacao_textura_graus=float(getattr(atributos, "rotacao_textura_graus", 0.0) or 0.0),
+            usar_projecao_planar=bool(getattr(atributos, "usar_projecao_planar", False)),
+            observacao_visual=atributos.observacao_visual,
+            updated_at=atributos.updated_at,
+        )
 
 
 class PecaResponse(BaseModel):
@@ -212,7 +255,7 @@ class PecaResponse(BaseModel):
     def from_orm_model(cls, peca: Peca3D) -> "PecaResponse":
         """Build PecaResponse from an ORM Peca3D instance including derived visual fields."""
         atributos_resp = (
-            PecaAtributosResponse.model_validate(peca.atributos)
+            PecaAtributosResponse.from_orm_model(peca.atributos)
             if peca.atributos is not None
             else None
         )

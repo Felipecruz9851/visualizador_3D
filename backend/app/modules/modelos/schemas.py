@@ -6,6 +6,10 @@ from enum import StrEnum
 from typing import Any, Literal
 from uuid import UUID
 
+from app.modules.acabamentos.schemas import (
+    MaterialPbrSummary,
+    build_material_pbr_fields,
+)
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
@@ -200,6 +204,12 @@ class ModeloAcabamentoSummary(BaseModel):
     textura: TexturaPintura | None = None
     codigo_tecido: str | None = None
     parametros_visuais: ModeloParametrosVisuais | None = None
+    possui_material_usdz: bool = False
+    material_usdz_nome_original: str | None = None
+    material_usdz_tamanho_bytes: int | None = None
+    material_usdz_versao: int = Field(default=0, ge=0)
+    material_preview_url: str | None = None
+    material_pbr: MaterialPbrSummary | None = None
 
 
 class ModeloPecaAtributosResponse(BaseModel):
@@ -214,13 +224,23 @@ class ModeloPecaAtributosResponse(BaseModel):
     sentido_veio: SentidoVeio | None = None
     angulo_veio_graus: float | None = Field(default=None, ge=-180.0, le=180.0)
     sentido_trama: SentidoTrama | None = None
+    escala_textura_u: float = Field(default=1.0, ge=0.05, le=100.0)
+    escala_textura_v: float = Field(default=1.0, ge=0.05, le=100.0)
+    rotacao_textura_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
+    usar_projecao_planar: bool = False
     observacao_visual: str | None = Field(default=None, max_length=255)
     updated_at: datetime
 
-    @field_validator("angulo_veio_graus", mode="before")
+    @field_validator("angulo_veio_graus", "rotacao_textura_graus", mode="before")
     @classmethod
     def _coerce_angle_float(cls, value: Any) -> float | None:
         return _decimal_to_float(value)
+
+    @field_validator("escala_textura_u", "escala_textura_v", mode="before")
+    @classmethod
+    def _coerce_scale_float(cls, value: Any) -> float:
+        coerced = _decimal_to_float(value)
+        return 1.0 if coerced is None else coerced
 
 
 class ModeloPecaResponse(BaseModel):
@@ -332,6 +352,7 @@ def build_peca_response(peca: Any) -> ModeloPecaResponse:
             if acab.parametros_visuais is not None
             else None
         )
+        usdz_fields = build_material_pbr_fields(acab)
         atributos_resp = ModeloPecaAtributosResponse(
             id=attrs_obj.id,
             peca_id=attrs_obj.peca_id,
@@ -348,6 +369,7 @@ def build_peca_response(peca: Any) -> ModeloPecaResponse:
                 textura=TexturaPintura(acab.textura) if acab.textura is not None else None,
                 codigo_tecido=acab.codigo_tecido,
                 parametros_visuais=param_vis,
+                **usdz_fields,
             ),
             sentido_veio=(
                 SentidoVeio(attrs_obj.sentido_veio)
@@ -360,6 +382,10 @@ def build_peca_response(peca: Any) -> ModeloPecaResponse:
                 if attrs_obj.sentido_trama is not None
                 else None
             ),
+            escala_textura_u=float(getattr(attrs_obj, "escala_textura_u", 1.0) or 1.0),
+            escala_textura_v=float(getattr(attrs_obj, "escala_textura_v", 1.0) or 1.0),
+            rotacao_textura_graus=float(getattr(attrs_obj, "rotacao_textura_graus", 0.0) or 0.0),
+            usar_projecao_planar=bool(getattr(attrs_obj, "usar_projecao_planar", False)),
             observacao_visual=attrs_obj.observacao_visual,
             updated_at=attrs_obj.updated_at,
         )

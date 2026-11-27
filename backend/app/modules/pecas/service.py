@@ -46,6 +46,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 _DIM_QUANTUM = Decimal("0.0001")
+_SCALE_QUANTUM = Decimal("0.0001")
 _ANGLE_QUANTUM = Decimal("0.01")
 
 
@@ -53,11 +54,19 @@ class _AtributosInput(Protocol):
     sentido_veio: SentidoVeio | None
     angulo_veio_graus: float | None
     sentido_trama: SentidoTrama | None
+    escala_textura_u: float
+    escala_textura_v: float
+    rotacao_textura_graus: float
+    usar_projecao_planar: bool
     observacao_visual: str | None
 
 
 def _quantize_dim(value: float) -> Decimal:
     return Decimal(str(value)).quantize(_DIM_QUANTUM, rounding=ROUND_HALF_UP)
+
+
+def _quantize_scale(value: float) -> Decimal:
+    return Decimal(str(value)).quantize(_SCALE_QUANTUM, rounding=ROUND_HALF_UP)
 
 
 def _quantize_angle(value: float) -> Decimal:
@@ -697,6 +706,10 @@ class PecaService:
         sentido_veio_val: str | None,
         angulo_val: Decimal | None,
         sentido_trama_val: str | None,
+        escala_u_val: Decimal,
+        escala_v_val: Decimal,
+        rotacao_textura_val: Decimal,
+        usar_projecao_planar: bool,
         observacao_visual: str | None,
         now: datetime,
     ) -> None:
@@ -708,6 +721,10 @@ class PecaService:
                 sentido_veio=sentido_veio_val,
                 angulo_veio_graus=angulo_val,
                 sentido_trama=sentido_trama_val,
+                escala_textura_u=escala_u_val,
+                escala_textura_v=escala_v_val,
+                rotacao_textura_graus=rotacao_textura_val,
+                usar_projecao_planar=usar_projecao_planar,
                 observacao_visual=observacao_visual,
             )
             self.repo.add_atributos(atributos)
@@ -716,6 +733,10 @@ class PecaService:
             peca.atributos.sentido_veio = sentido_veio_val
             peca.atributos.angulo_veio_graus = angulo_val
             peca.atributos.sentido_trama = sentido_trama_val
+            peca.atributos.escala_textura_u = escala_u_val
+            peca.atributos.escala_textura_v = escala_v_val
+            peca.atributos.rotacao_textura_graus = rotacao_textura_val
+            peca.atributos.usar_projecao_planar = usar_projecao_planar
             peca.atributos.observacao_visual = observacao_visual
             peca.atributos.updated_at = now
 
@@ -746,6 +767,9 @@ class PecaService:
             if payload.angulo_veio_graus is not None
             else None
         )
+        escala_u_val = _quantize_scale(payload.escala_textura_u)
+        escala_v_val = _quantize_scale(payload.escala_textura_v)
+        rotacao_textura_val = _quantize_angle(payload.rotacao_textura_graus)
 
         self._apply_atributos_to_peca(
             peca,
@@ -753,6 +777,10 @@ class PecaService:
             sentido_veio_val=sentido_veio_val,
             angulo_val=angulo_val,
             sentido_trama_val=sentido_trama_val,
+            escala_u_val=escala_u_val,
+            escala_v_val=escala_v_val,
+            rotacao_textura_val=rotacao_textura_val,
+            usar_projecao_planar=payload.usar_projecao_planar,
             observacao_visual=payload.observacao_visual,
             now=utc_now(),
         )
@@ -810,6 +838,9 @@ class PecaService:
             if payload.angulo_veio_graus is not None
             else None
         )
+        escala_u_val = _quantize_scale(payload.escala_textura_u)
+        escala_v_val = _quantize_scale(payload.escala_textura_v)
+        rotacao_textura_val = _quantize_angle(payload.rotacao_textura_graus)
         now = utc_now()
 
         for peca in target_pecas:
@@ -819,6 +850,10 @@ class PecaService:
                 sentido_veio_val=sentido_veio_val,
                 angulo_val=angulo_val,
                 sentido_trama_val=sentido_trama_val,
+                escala_u_val=escala_u_val,
+                escala_v_val=escala_v_val,
+                rotacao_textura_val=rotacao_textura_val,
+                usar_projecao_planar=payload.usar_projecao_planar,
                 observacao_visual=payload.observacao_visual,
                 now=now,
             )

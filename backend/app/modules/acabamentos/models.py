@@ -5,7 +5,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
 from app.db.base import Base, UTCDateTime, utc_now
-from sqlalchemy import JSON, CheckConstraint, Index, String, Uuid, func
+from sqlalchemy import JSON, CheckConstraint, Index, Integer, String, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -33,6 +33,37 @@ class Acabamento(Base):
     textura: Mapped[str | None] = mapped_column(String(24), nullable=True, default=None)
     codigo_tecido: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
     parametros_visuais: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+        default=None,
+    )
+    material_usdz_storage_key: Mapped[str | None] = mapped_column(
+        String(512),
+        nullable=True,
+        default=None,
+    )
+    material_usdz_nome_original: Mapped[str | None] = mapped_column(
+        String(255),
+        nullable=True,
+        default=None,
+    )
+    material_usdz_tamanho_bytes: Mapped[int | None] = mapped_column(
+        Integer,
+        nullable=True,
+        default=None,
+    )
+    material_usdz_sha256: Mapped[str | None] = mapped_column(
+        String(64),
+        nullable=True,
+        default=None,
+    )
+    material_usdz_versao: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    material_pbr_manifest: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=True,
         default=None,
@@ -108,5 +139,6 @@ class Acabamento(Base):
             ")",
             name="tecido",
         ),
+        CheckConstraint("material_usdz_versao >= 0", name="usdz_versao_nonneg"),
         Index("ix_acabamentos_categoria", "categoria"),
     )

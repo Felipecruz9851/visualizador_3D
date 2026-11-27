@@ -8,6 +8,7 @@ import {
   Search,
   Trash2,
 } from "lucide-react";
+import { resolveApiUrl } from "../../api/client";
 import type {
   AcabamentoResponse,
   CategoriaAcabamento,
@@ -199,11 +200,20 @@ export function FinishCatalogTable({
                   >
                     <th scope="row" className="whitespace-nowrap px-4 py-3 font-normal">
                       <div className="flex items-center gap-2.5">
-                        <span
-                          className="h-4 w-4 shrink-0 rounded-full border border-outline-base"
-                          style={{ backgroundColor: item.cor_hex || "#9CA3AF" }}
-                          aria-hidden="true"
-                        />
+                        {item.material_preview_url ? (
+                          <img
+                            src={resolveApiUrl(item.material_preview_url)}
+                            alt=""
+                            aria-hidden="true"
+                            className="h-5 w-5 shrink-0 rounded-full border border-outline-base object-cover"
+                          />
+                        ) : (
+                          <span
+                            className="h-4 w-4 shrink-0 rounded-full border border-outline-base"
+                            style={{ backgroundColor: item.cor_hex || "#9CA3AF" }}
+                            aria-hidden="true"
+                          />
+                        )}
                         <div>
                           <div className="font-mono text-xs font-medium text-ink-primary">
                             {item.codigo_acabamento}
@@ -218,9 +228,16 @@ export function FinishCatalogTable({
                       {item.descricao}
                     </td>
                     <td className="whitespace-nowrap px-4 py-3">
-                      <span className="rounded-xs border border-outline-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-muted">
-                        {CATEGORY_LABELS[item.categoria]}
-                      </span>
+                      <div className="inline-flex items-center gap-1.5">
+                        <span className="rounded-xs border border-outline-subtle bg-surface-subtle px-2 py-0.5 text-[11px] font-medium text-ink-muted">
+                          {CATEGORY_LABELS[item.categoria]}
+                        </span>
+                        {item.possui_material_usdz ? (
+                          <span className="rounded-xs border border-outline-strong bg-brand-off-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-brand-off-black">
+                            USDZ
+                          </span>
+                        ) : null}
+                      </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-ink-muted">
                       {formatCategorySummary(item)}

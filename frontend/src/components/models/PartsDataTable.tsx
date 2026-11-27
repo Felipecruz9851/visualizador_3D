@@ -85,6 +85,7 @@ export interface PartsDataTableProps {
 function formatVeioTrama(peca: PecaResponse): string {
   const attr = peca.atributos;
   if (!attr) return "—";
+  const parts: string[] = [];
   if (attr.acabamento.categoria === "madeira" && attr.sentido_veio) {
     const veioLabel =
       attr.sentido_veio === "comprimento"
@@ -92,16 +93,32 @@ function formatVeioTrama(peca: PecaResponse): string {
         : attr.sentido_veio === "largura"
           ? "Veio: Largura"
           : "Veio: Não aplica";
-    return attr.angulo_veio_graus !== null && attr.sentido_veio !== "nao_aplica"
-      ? `${veioLabel} (${attr.angulo_veio_graus}°)`
-      : veioLabel;
+    parts.push(
+      attr.angulo_veio_graus !== null && attr.sentido_veio !== "nao_aplica"
+        ? `${veioLabel} (${attr.angulo_veio_graus}°)`
+        : veioLabel,
+    );
+  } else if (attr.acabamento.categoria === "tecido" && attr.sentido_trama) {
+    parts.push(
+      attr.sentido_trama === "rotacionado_90"
+        ? "Trama: Rotacionada 90°"
+        : "Trama: Padrão",
+    );
   }
-  if (attr.acabamento.categoria === "tecido" && attr.sentido_trama) {
-    return attr.sentido_trama === "rotacionado_90"
-      ? "Trama: Rotacionada 90°"
-      : "Trama: Padrão";
+  const scaleU = attr.escala_textura_u ?? 1;
+  const scaleV = attr.escala_textura_v ?? 1;
+  const rotDeg = attr.rotacao_textura_graus ?? 0;
+  if (Math.abs(scaleU - 1) > 0.001 || Math.abs(scaleV - 1) > 0.001) {
+    parts.push(
+      Math.abs(scaleU - scaleV) <= 0.001
+        ? `Escala ${scaleU}×`
+        : `Escala ${scaleU}×${scaleV}`,
+    );
   }
-  return "—";
+  if (Math.abs(rotDeg) > 0.01) {
+    parts.push(`Rot. ${rotDeg}°`);
+  }
+  return parts.length > 0 ? parts.join(" · ") : "—";
 }
 
 export function PartsDataTable({
@@ -138,6 +155,9 @@ export function PartsDataTable({
   const editVeioId = useId();
   const editAnguloId = useId();
   const editTramaId = useId();
+  const editEscalaUId = useId();
+  const editEscalaVId = useId();
+  const editRotacaoTexId = useId();
   const editObsVisualId = useId();
 
   const addDialogRef = useRef<HTMLDialogElement | null>(null);
@@ -199,6 +219,11 @@ export function PartsDataTable({
   const [sentidoVeio, setSentidoVeio] = useState<SentidoVeio>("comprimento");
   const [anguloVeioGraus, setAnguloVeioGraus] = useState("");
   const [sentidoTrama, setSentidoTrama] = useState<SentidoTrama>("padrao");
+  const [escalaTexturaU, setEscalaTexturaU] = useState("1");
+  const [escalaTexturaV, setEscalaTexturaV] = useState("1");
+  const [escalaProporcional, setEscalaProporcional] = useState(true);
+  const [rotacaoTexturaGraus, setRotacaoTexturaGraus] = useState("0");
+  const [usarProjecaoPlanar, setUsarProjecaoPlanar] = useState(false);
   const [observacaoVisual, setObservacaoVisual] = useState("");
 
   const [editError, setEditError] = useState<string | null>(null);
@@ -377,12 +402,28 @@ export function PartsDataTable({
           : "",
       );
       setSentidoTrama(editingPeca.atributos.sentido_trama ?? "padrao");
+      const su = editingPeca.atributos.escala_textura_u ?? 1;
+      const sv = editingPeca.atributos.escala_textura_v ?? 1;
+      setEscalaTexturaU(String(su));
+      setEscalaTexturaV(String(sv));
+      setEscalaProporcional(Math.abs(su - sv) <= 0.0001);
+      setRotacaoTexturaGraus(
+        String(editingPeca.atributos.rotacao_textura_graus ?? 0),
+      );
+      setUsarProjecaoPlanar(
+        Boolean(editingPeca.atributos.usar_projecao_planar),
+      );
       setObservacaoVisual(editingPeca.atributos.observacao_visual ?? "");
     } else {
       setSelectedAcabamentoId("");
       setSentidoVeio("comprimento");
       setAnguloVeioGraus("");
       setSentidoTrama("padrao");
+      setEscalaTexturaU("1");
+      setEscalaTexturaV("1");
+      setEscalaProporcional(true);
+      setRotacaoTexturaGraus("0");
+      setUsarProjecaoPlanar(false);
       setObservacaoVisual("");
     }
     setEditError(null);
@@ -575,6 +616,18 @@ export function PartsDataTable({
       return;
     }
 
+    const su = Number(escalaTexturaU || "1");
+    const sv = Number(escalaTexturaV || "1");
+    const rotTex = Number(rotacaoTexturaGraus || "0");
+    if (!Number.isFinite(su) || su < 0.05 || su > 100 || !Number.isFinite(sv) || sv < 0.05 || sv > 100) {
+      setEditError("Escala de textura (U/V) deve estar entre 0.05 e 100.");
+      return;
+    }
+    if (!Number.isFinite(rotTex) || rotTex < -180 || rotTex > 180) {
+      setEditError("Rotação de textura deve estar entre -180 e 180 graus.");
+      return;
+    }
+
     const cat =
       selectedFinishObj?.categoria ??
       editingPeca.atributos?.acabamento.categoria;
@@ -584,6 +637,10 @@ export function PartsDataTable({
       sentido_veio: null,
       angulo_veio_graus: null,
       sentido_trama: null,
+      escala_textura_u: su,
+      escala_textura_v: sv,
+      rotacao_textura_graus: rotTex,
+      usar_projecao_planar: usarProjecaoPlanar,
     };
 
     if (cat === "madeira") {
@@ -1938,6 +1995,104 @@ export function PartsDataTable({
                   </span>{" "}
                   não utiliza orientação de veio ou trama.
                 </p>
+              ) : null}
+
+              {selectedAcabamentoId ? (
+                <div className="space-y-3 rounded border border-outline-subtle bg-surface-card p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+                      Escala & Rotação do Material
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-ink-primary">
+                      <input
+                        type="checkbox"
+                        checked={escalaProporcional}
+                        onChange={(e) => {
+                          const locked = e.target.checked;
+                          setEscalaProporcional(locked);
+                          if (locked) {
+                            setEscalaTexturaV(escalaTexturaU);
+                          }
+                        }}
+                        className="h-3.5 w-3.5 accent-brand-off-black"
+                      />
+                      <span>Escala proporcional (U = V)</span>
+                    </label>
+                  </div>
+
+                  <div className="grid grid-cols-3 gap-2">
+                    <div>
+                      <label
+                        htmlFor={editEscalaUId}
+                        className="mb-1 block text-[11px] text-ink-muted"
+                      >
+                        Escala U (0.05..100)
+                      </label>
+                      <input
+                        id={editEscalaUId}
+                        type="number"
+                        min={0.05}
+                        max={100}
+                        step="0.05"
+                        value={escalaTexturaU}
+                        onChange={(e) => {
+                          setEscalaTexturaU(e.target.value);
+                          if (escalaProporcional) {
+                            setEscalaTexturaV(e.target.value);
+                          }
+                        }}
+                        className="h-9 w-full rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={editEscalaVId}
+                        className="mb-1 block text-[11px] text-ink-muted"
+                      >
+                        Escala V (0.05..100)
+                      </label>
+                      <input
+                        id={editEscalaVId}
+                        type="number"
+                        min={0.05}
+                        max={100}
+                        step="0.05"
+                        disabled={escalaProporcional}
+                        value={escalaTexturaV}
+                        onChange={(e) => setEscalaTexturaV(e.target.value)}
+                        className="h-9 w-full rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-subtle"
+                      />
+                    </div>
+                    <div>
+                      <label
+                        htmlFor={editRotacaoTexId}
+                        className="mb-1 block text-[11px] text-ink-muted"
+                      >
+                        Rotação (° -180..180)
+                      </label>
+                      <input
+                        id={editRotacaoTexId}
+                        type="number"
+                        min={-180}
+                        max={180}
+                        step="1"
+                        value={rotacaoTexturaGraus}
+                        onChange={(e) => setRotacaoTexturaGraus(e.target.value)}
+                        className="h-9 w-full rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary"
+                      />
+                    </div>
+                  </div>
+
+                  <label className="inline-flex cursor-pointer items-center gap-2 text-xs text-ink-primary">
+                    <input
+                      type="checkbox"
+                      checked={usarProjecaoPlanar}
+                      onChange={(e) => setUsarProjecaoPlanar(e.target.checked)}
+                      className="h-3.5 w-3.5 accent-brand-off-black"
+                    />
+                    <span>Usar projeção planar métrica (sobrescrever UVs do .glb)</span>
+                  </label>
+                </div>
               ) : null}
 
               <div>

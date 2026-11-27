@@ -35,6 +35,7 @@ export type ErrorCode =
   | "INVALID_GLB"
   | "GLB_NO_GEOMETRY"
   | "GLB_DRACO_UNSUPPORTED"
+  | "INVALID_USDZ"
   | "PAYLOAD_TOO_LARGE"
   | "INVALID_STATE_TRANSITION"
   | "INVALID_CATEGORY_ATTRIBUTES"
@@ -157,6 +158,40 @@ export interface AcabamentoUpdateRequest {
   parametros_visuais?: ParametrosVisuais | null;
 }
 
+export interface MaterialPbrMapAsset {
+  url: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  color_space: "srgb" | "linear";
+  wrap_s: "repeat" | "clamp" | "mirror";
+  wrap_t: "repeat" | "clamp" | "mirror";
+}
+
+export interface MaterialPbrScalars {
+  diffuse_hex?: string | null;
+  roughness?: number | null;
+  metalness?: number | null;
+  clearcoat?: number | null;
+  clearcoat_roughness?: number | null;
+  ior?: number | null;
+  opacity?: number | null;
+  emissive_hex?: string | null;
+}
+
+export interface MaterialPbrSummary {
+  shader_type: string;
+  material_name: string;
+  tile_width_mm: number;
+  tile_height_mm: number;
+  default_scale_u: number;
+  default_scale_v: number;
+  default_rotation_graus: number;
+  scalars: MaterialPbrScalars;
+  maps: Record<string, MaterialPbrMapAsset>;
+  warnings: string[];
+}
+
 export interface AcabamentoSummary {
   id: string;
   codigo_acabamento: string;
@@ -169,6 +204,12 @@ export interface AcabamentoSummary {
   textura: TexturaPintura | null;
   codigo_tecido: string | null;
   parametros_visuais: ParametrosVisuais | null;
+  possui_material_usdz?: boolean;
+  material_usdz_nome_original?: string | null;
+  material_usdz_tamanho_bytes?: number | null;
+  material_usdz_versao?: number;
+  material_preview_url?: string | null;
+  material_pbr?: MaterialPbrSummary | null;
 }
 
 export interface AcabamentoResponse extends AcabamentoSummary {
@@ -189,6 +230,10 @@ export interface PecaAtributosUpsertRequest {
   sentido_veio?: SentidoVeio | null;
   angulo_veio_graus?: number | null;
   sentido_trama?: SentidoTrama | null;
+  escala_textura_u?: number;
+  escala_textura_v?: number;
+  rotacao_textura_graus?: number;
+  usar_projecao_planar?: boolean;
   observacao_visual?: string | null;
 }
 
@@ -200,6 +245,10 @@ export interface PecaAtributosResponse {
   sentido_veio: SentidoVeio | null;
   angulo_veio_graus: number | null;
   sentido_trama: SentidoTrama | null;
+  escala_textura_u?: number;
+  escala_textura_v?: number;
+  rotacao_textura_graus?: number;
+  usar_projecao_planar?: boolean;
   observacao_visual: string | null;
   updated_at: string;
 }
@@ -265,6 +314,10 @@ export interface PecaAtributosBatchUpsertRequest {
   sentido_veio?: SentidoVeio | null;
   angulo_veio_graus?: number | null;
   sentido_trama?: SentidoTrama | null;
+  escala_textura_u?: number;
+  escala_textura_v?: number;
+  rotacao_textura_graus?: number;
+  usar_projecao_planar?: boolean;
   observacao_visual?: string | null;
 }
 

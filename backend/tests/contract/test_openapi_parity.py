@@ -46,7 +46,7 @@ def test_live_paths_and_methods_match_contract(contract: dict, live: dict) -> No
 def test_error_code_enum_matches_contract(contract: dict) -> None:
     contract_codes = set(contract["components"]["schemas"]["ErrorCode"]["enum"])
     assert contract_codes == {code.value for code in ErrorCode}
-    assert len(contract_codes) == 15
+    assert len(contract_codes) == 16
 
 
 def test_contract_operation_ids_are_unique_and_present_live(contract: dict, live: dict) -> None:

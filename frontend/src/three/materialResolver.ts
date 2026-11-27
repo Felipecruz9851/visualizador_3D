@@ -1,6 +1,8 @@
 import * as THREE from "three";
+import { resolveApiUrl } from "../api/client";
 import type {
   AcabamentoSummary,
+  MaterialPbrMapAsset,
   ParametrosVisuais,
   PecaAtributosResponse,
   PecaResponse,
@@ -13,6 +15,24 @@ import {
 import type { MeshNodeLookup, PecaLookup } from "./boundsCalculator";
 
 export const FALLBACK_GRAY_HEX = "#9CA3AF";
+
+export interface BoxProjectionOptions {
+  mode?: "normalized" | "metric";
+  tileWidthMeters?: number;
+  tileHeightMeters?: number;
+}
+
+export interface UvTransformValues {
+  scaleU: number;
+  scaleV: number;
+  totalRotationRad: number;
+}
+
+type MaterialUpdateListener = () => void;
+
+export interface MaterialResolverOptions {
+  loadTexture?: (url: string) => Promise<THREE.Texture>;
+}
 
 /**
  * Snapshot cache preserving initial glTF materials prior to Tier 1 / Tier 3 overrides (`FR-010`).
@@ -68,14 +88,18 @@ function getCoordinateByAxis(
 
 /**
  * Generates deterministic planar/triplanar box UVs on a cloned `BufferGeometry` when CAD meshes
- * lack `geometry.attributes.uv` (`ui-stitch-layout.md` §5.3).
+ * lack `geometry.attributes.uv` or when physical metric planar projection is enabled.
  */
 export function createBoxProjectedGeometry(
   geometry: THREE.BufferGeometry,
   orientationInput?: GrainOrientationResult,
+  options?: BoxProjectionOptions,
 ): THREE.BufferGeometry {
   const cloned = geometry.clone();
   cloned.computeBoundingBox();
+  if (cloned.attributes.tangent) {
+    cloned.deleteAttribute("tangent");
+  }
 
   const orientation = orientationInput ?? computeGrainOrientation(cloned);
   const posAttr = cloned.attributes.position;
@@ -100,6 +124,10 @@ export function createBoxProjectedGeometry(
     y: Math.max(maxVec.y - minVec.y, 1e-6),
     z: Math.max(maxVec.z - minVec.z, 1e-6),
   };
+
+  const isMetric = options?.mode === "metric";
+  const tileWidth = Math.max(options?.tileWidthMeters ?? 1.0, 1e-4);
+  const tileHeight = Math.max(options?.tileHeightMeters ?? 1.0, 1e-4);
 
   const L = orientation.longestAxis;
   const W = orientation.secondLongestAxis;
@@ -138,12 +166,14 @@ export function createBoxProjectedGeometry(
     }
 
     const pos = { x: px, y: py, z: pz };
+    const uDenom = isMetric ? tileWidth : extents[uAxis];
+    const vDenom = isMetric ? tileHeight : extents[vAxis];
     const u =
       (getCoordinateByAxis(pos, uAxis) - getCoordinateByAxis(minVec, uAxis)) /
-      extents[uAxis];
+      uDenom;
     const v =
       (getCoordinateByAxis(pos, vAxis) - getCoordinateByAxis(minVec, vAxis)) /
-      extents[vAxis];
+      vDenom;
 
     uvs[i * 2] = Number.isFinite(u) ? u : 0;
     uvs[i * 2 + 1] = Number.isFinite(v) ? v : 0;
@@ -165,6 +195,8 @@ function createProceduralCanvasTexture(
   corHex: string,
   grainContrast: number,
   rotationRad: number,
+  scaleU = 1,
+  scaleV = 1,
 ): THREE.CanvasTexture | null {
   if (typeof document === "undefined") {
     return null;
@@ -242,9 +274,46 @@ function createProceduralCanvasTexture(
     texture.colorSpace = THREE.SRGBColorSpace;
   }
   texture.center.set(0.5, 0.5);
+  texture.repeat.set(scaleU, scaleV);
   texture.rotation = rotationRad;
   texture.needsUpdate = true;
   return texture;
+}
+
+function toThreeWrapping(mode: "repeat" | "clamp" | "mirror"): THREE.Wrapping {
+  switch (mode) {
+    case "clamp":
+      return THREE.ClampToEdgeWrapping;
+    case "mirror":
+      return THREE.MirroredRepeatWrapping;
+    default:
+      return THREE.RepeatWrapping;
+  }
+}
+
+export function resolveUvTransform(
+  atributos: PecaAtributosResponse,
+  orientation?: GrainOrientationResult,
+): UvTransformValues {
+  const pbr = atributos.acabamento.material_pbr;
+  const rawU = (pbr?.default_scale_u ?? 1) * (atributos.escala_textura_u ?? 1);
+  const rawV = (pbr?.default_scale_v ?? 1) * (atributos.escala_textura_v ?? 1);
+  const scaleU = Number.isFinite(rawU) ? Math.max(0.05, Math.min(100, rawU)) : 1;
+  const scaleV = Number.isFinite(rawV) ? Math.max(0.05, Math.min(100, rawV)) : 1;
+
+  const isUsdzOnlyNonDirectional =
+    atributos.acabamento.categoria !== "madeira" &&
+    atributos.acabamento.categoria !== "tecido";
+  const baseOrientationRad = isUsdzOnlyNonDirectional
+    ? 0
+    : (orientation?.totalAngleRad ?? 0);
+  const extraDeg =
+    (pbr?.default_rotation_graus ?? 0) + (atributos.rotacao_textura_graus ?? 0);
+  const totalRotationRad =
+    baseOrientationRad +
+    THREE.MathUtils.degToRad(Number.isFinite(extraDeg) ? extraDeg : 0);
+
+  return { scaleU, scaleV, totalRotationRad };
 }
 
 function buildParamsHash(params: ParametrosVisuais | null | undefined): string {
@@ -258,17 +327,19 @@ function buildOrientacaoKey(
   acabamento: AcabamentoSummary,
   atributos: PecaAtributosResponse,
   orientation: GrainOrientationResult | undefined,
+  uvTransform: UvTransformValues,
 ): string {
+  const uvSuffix = `${uvTransform.scaleU.toFixed(4)}:${uvTransform.scaleV.toFixed(4)}:${uvTransform.totalRotationRad.toFixed(4)}`;
   if (acabamento.categoria === "madeira") {
-    return `${atributos.sentido_veio ?? "comprimento"}:${atributos.angulo_veio_graus ?? 0}:${orientation ? orientation.totalAngleRad.toFixed(4) : "0"}`;
+    return `${atributos.sentido_veio ?? "comprimento"}:${atributos.angulo_veio_graus ?? 0}:${orientation ? orientation.totalAngleRad.toFixed(4) : "0"}:${uvSuffix}`;
   }
   if (acabamento.categoria === "tecido") {
-    return `${atributos.sentido_trama ?? "padrao"}:${orientation ? orientation.totalAngleRad.toFixed(4) : "0"}`;
+    return `${atributos.sentido_trama ?? "padrao"}:${orientation ? orientation.totalAngleRad.toFixed(4) : "0"}:${uvSuffix}`;
   }
   if (acabamento.categoria === "laca") {
-    return acabamento.brilho ?? "acetinado";
+    return `${acabamento.brilho ?? "acetinado"}:${uvSuffix}`;
   }
-  return acabamento.textura ?? "lisa";
+  return `${acabamento.textura ?? "lisa"}:${uvSuffix}`;
 }
 
 export interface ResolveMaterialResult {
@@ -287,6 +358,14 @@ export interface ResolveMaterialResult {
 export class MaterialResolver {
   private readonly materialCache = new Map<string, THREE.Material>();
   private readonly textureCache = new Map<string, THREE.CanvasTexture>();
+  private readonly baseImageTextureCache = new Map<string, THREE.Texture>();
+  private readonly uvTextureCloneCache = new Map<string, THREE.Texture>();
+  private readonly pendingTextureLoads = new Map<
+    string,
+    Promise<THREE.Texture | null>
+  >();
+  private readonly listeners = new Set<MaterialUpdateListener>();
+  private readonly textureLoaderFn: (url: string) => Promise<THREE.Texture>;
   private readonly originalGeometryMap = new WeakMap<
     THREE.Mesh,
     THREE.BufferGeometry
@@ -296,6 +375,28 @@ export class MaterialResolver {
     THREE.BufferGeometry
   >();
   private readonly clonedGeometries = new Set<THREE.BufferGeometry>();
+
+  constructor(options?: MaterialResolverOptions) {
+    this.textureLoaderFn =
+      options?.loadTexture ??
+      ((url: string) => {
+        const loader = new THREE.TextureLoader();
+        return loader.loadAsync(url);
+      });
+  }
+
+  subscribe(listener: MaterialUpdateListener): () => void {
+    this.listeners.add(listener);
+    return () => {
+      this.listeners.delete(listener);
+    };
+  }
+
+  private notifyListeners(): void {
+    for (const listener of this.listeners) {
+      listener();
+    }
+  }
 
   captureOriginals(sceneRoot: THREE.Object3D): void {
     sceneRoot.traverse((obj) => {
@@ -349,22 +450,208 @@ export class MaterialResolver {
     return created;
   }
 
+  private loadBaseTexture(url: string): Promise<THREE.Texture | null> {
+    const cached = this.baseImageTextureCache.get(url);
+    if (cached) {
+      return Promise.resolve(cached);
+    }
+    const existingPending = this.pendingTextureLoads.get(url);
+    if (existingPending) {
+      return existingPending;
+    }
+
+    const promise = this.textureLoaderFn(url)
+      .then((loaded) => {
+        this.baseImageTextureCache.set(url, loaded);
+        return loaded;
+      })
+      .catch(() => null)
+      .finally(() => {
+        this.pendingTextureLoads.delete(url);
+      });
+
+    this.pendingTextureLoads.set(url, promise);
+    return promise;
+  }
+
+  private getUvTextureClone(
+    resolvedUrl: string,
+    baseTex: THREE.Texture,
+    channel: string,
+    mapAsset: MaterialPbrMapAsset,
+    uvTransform: UvTransformValues,
+  ): THREE.Texture {
+    const cloneKey = `${resolvedUrl}|${channel}|${uvTransform.scaleU.toFixed(4)}:${uvTransform.scaleV.toFixed(4)}:${uvTransform.totalRotationRad.toFixed(4)}|${mapAsset.wrap_s}:${mapAsset.wrap_t}|${mapAsset.color_space}`;
+    const existing = this.uvTextureCloneCache.get(cloneKey);
+    if (existing) {
+      return existing;
+    }
+
+    const cloned = baseTex.clone();
+    cloned.wrapS = toThreeWrapping(mapAsset.wrap_s);
+    cloned.wrapT = toThreeWrapping(mapAsset.wrap_t);
+    cloned.colorSpace =
+      mapAsset.color_space === "srgb"
+        ? THREE.SRGBColorSpace
+        : THREE.NoColorSpace;
+    cloned.center.set(0.5, 0.5);
+    cloned.repeat.set(uvTransform.scaleU, uvTransform.scaleV);
+    cloned.rotation = uvTransform.totalRotationRad;
+    if (channel === "aoMap") {
+      cloned.channel = 0;
+    }
+    cloned.needsUpdate = true;
+    this.uvTextureCloneCache.set(cloneKey, cloned);
+    return cloned;
+  }
+
+  private assignTextureChannel(
+    material: THREE.MeshPhysicalMaterial,
+    channel: string,
+    texture: THREE.Texture,
+  ): void {
+    switch (channel) {
+      case "map":
+        material.map = texture;
+        material.color.set("#FFFFFF");
+        break;
+      case "normalMap":
+        material.normalMap = texture;
+        break;
+      case "roughnessMap":
+        material.roughnessMap = texture;
+        break;
+      case "metalnessMap":
+        material.metalnessMap = texture;
+        break;
+      case "aoMap":
+        texture.channel = 0;
+        material.aoMap = texture;
+        break;
+      case "clearcoatMap":
+        material.clearcoatMap = texture;
+        break;
+      case "clearcoatRoughnessMap":
+        material.clearcoatRoughnessMap = texture;
+        break;
+      case "emissiveMap":
+        material.emissiveMap = texture;
+        material.emissive.set("#FFFFFF");
+        break;
+      case "alphaMap":
+        material.alphaMap = texture;
+        material.transparent = true;
+        break;
+      default:
+        return;
+    }
+    material.needsUpdate = true;
+  }
+
+  private getOrCreateUsdzTier1Material(
+    atributos: PecaAtributosResponse,
+    cacheKey: string,
+    uvTransform: UvTransformValues,
+  ): THREE.Material {
+    const acabamento = atributos.acabamento;
+    const pbr = acabamento.material_pbr!;
+    const params = acabamento.parametros_visuais;
+    const scalars = pbr.scalars ?? {};
+    const maps = pbr.maps ?? {};
+
+    const hasMap = Boolean(maps.map);
+    const baseHex = scalars.diffuse_hex ?? acabamento.cor_hex;
+    const opacity = scalars.opacity ?? 1;
+
+    const material = new THREE.MeshPhysicalMaterial({
+      color: hasMap ? "#FFFFFF" : baseHex,
+      roughness:
+        params?.roughness ??
+        scalars.roughness ??
+        (maps.roughnessMap ? 1.0 : 0.65),
+      metalness:
+        params?.metalness ??
+        scalars.metalness ??
+        (maps.metalnessMap ? 1.0 : 0.05),
+      clearcoat: scalars.clearcoat ?? 0,
+      clearcoatRoughness: scalars.clearcoat_roughness ?? 0.2,
+      ior: scalars.ior ?? 1.5,
+      transparent: opacity < 1 || Boolean(maps.alphaMap),
+      opacity,
+      emissive: scalars.emissive_hex
+        ? new THREE.Color(scalars.emissive_hex)
+        : maps.emissiveMap
+          ? new THREE.Color("#FFFFFF")
+          : new THREE.Color("#000000"),
+    });
+
+    for (const [channel, mapAsset] of Object.entries(maps)) {
+      const resolvedUrl = resolveApiUrl(mapAsset.url);
+      const baseCached = this.baseImageTextureCache.get(resolvedUrl);
+      if (baseCached) {
+        const uvClone = this.getUvTextureClone(
+          resolvedUrl,
+          baseCached,
+          channel,
+          mapAsset,
+          uvTransform,
+        );
+        this.assignTextureChannel(material, channel, uvClone);
+      } else {
+        void this.loadBaseTexture(resolvedUrl).then((loaded) => {
+          if (!loaded) {
+            return;
+          }
+          // Skip if material was already disposed
+          if (this.materialCache.get(cacheKey) !== material) {
+            return;
+          }
+          const uvClone = this.getUvTextureClone(
+            resolvedUrl,
+            loaded,
+            channel,
+            mapAsset,
+            uvTransform,
+          );
+          this.assignTextureChannel(material, channel, uvClone);
+          this.notifyListeners();
+        });
+      }
+    }
+
+    this.materialCache.set(cacheKey, material);
+    return material;
+  }
+
   private getOrCreateTier1Material(
     atributos: PecaAtributosResponse,
     orientation?: GrainOrientationResult,
   ): THREE.Material {
     const acabamento = atributos.acabamento;
+    const uvTransform = resolveUvTransform(atributos, orientation);
     const orientacaoKey = buildOrientacaoKey(
       acabamento,
       atributos,
       orientation,
+      uvTransform,
     );
     const paramsHash = buildParamsHash(acabamento.parametros_visuais);
-    const cacheKey = `${acabamento.id}|${acabamento.cor_hex}|${acabamento.categoria}|${orientacaoKey}|${paramsHash}`;
+    const usdzVer = acabamento.possui_material_usdz
+      ? `|usdz:v${acabamento.material_usdz_versao ?? 0}`
+      : "";
+    const cacheKey = `${acabamento.id}|${acabamento.cor_hex}|${acabamento.categoria}|${orientacaoKey}|${paramsHash}${usdzVer}`;
 
     const cached = this.materialCache.get(cacheKey);
     if (cached) {
       return cached;
+    }
+
+    if (acabamento.possui_material_usdz && acabamento.material_pbr) {
+      return this.getOrCreateUsdzTier1Material(
+        atributos,
+        cacheKey,
+        uvTransform,
+      );
     }
 
     const params = acabamento.parametros_visuais;
@@ -374,7 +661,6 @@ export class MaterialResolver {
     switch (acabamento.categoria) {
       case "madeira": {
         const isDirectional = atributos.sentido_veio !== "nao_aplica";
-        const rotationRad = orientation?.totalAngleRad ?? 0;
         const texKind = isDirectional
           ? "madeira_grain"
           : "madeira_isotropic";
@@ -385,7 +671,9 @@ export class MaterialResolver {
               texKind,
               acabamento.cor_hex,
               grainContrast,
-              rotationRad,
+              uvTransform.totalRotationRad,
+              uvTransform.scaleU,
+              uvTransform.scaleV,
             ),
         );
         material = new THREE.MeshStandardMaterial({
@@ -431,7 +719,9 @@ export class MaterialResolver {
                   "micro_bump",
                   acabamento.cor_hex,
                   grainContrast,
-                  0,
+                  uvTransform.totalRotationRad,
+                  uvTransform.scaleU,
+                  uvTransform.scaleV,
                 ),
             )
           : null;
@@ -446,8 +736,6 @@ export class MaterialResolver {
       }
 
       case "tecido": {
-        const rotationRad =
-          atributos.sentido_trama === "rotacionado_90" ? Math.PI / 2 : 0;
         const tex = this.getOrCreateTexture(
           `${cacheKey}|tex`,
           () =>
@@ -455,7 +743,9 @@ export class MaterialResolver {
               "tecido",
               acabamento.cor_hex,
               grainContrast,
-              rotationRad,
+              uvTransform.totalRotationRad,
+              uvTransform.scaleU,
+              uvTransform.scaleV,
             ),
         );
         material = new THREE.MeshStandardMaterial({
@@ -479,9 +769,13 @@ export class MaterialResolver {
     const origGeometry = this.ensureOrigSnapshot(mesh);
 
     if (peca && peca.atributos !== null) {
-      const categoria = peca.atributos.acabamento.categoria;
+      const acabamento = peca.atributos.acabamento;
+      const categoria = acabamento.categoria;
+      const hasUsdz = Boolean(
+        acabamento.possui_material_usdz && acabamento.material_pbr,
+      );
       const needsTexturedUv =
-        categoria === "madeira" || categoria === "tecido";
+        categoria === "madeira" || categoria === "tecido" || hasUsdz;
 
       let orientation: GrainOrientationResult | undefined;
       let usedUvFallback = false;
@@ -494,11 +788,20 @@ export class MaterialResolver {
         });
 
         const existingUv = origGeometry.attributes?.uv;
-        if (!existingUv || existingUv.count === 0) {
+        const forcePlanar = Boolean(peca.atributos.usar_projecao_planar);
+        if (!existingUv || existingUv.count === 0 || forcePlanar) {
           this.restoreOriginalGeometry(mesh);
+          const pbr = acabamento.material_pbr;
           const projected = createBoxProjectedGeometry(
             origGeometry,
             orientation,
+            hasUsdz || forcePlanar
+              ? {
+                  mode: "metric",
+                  tileWidthMeters: (pbr?.tile_width_mm ?? 1000) / 1000,
+                  tileHeightMeters: (pbr?.tile_height_mm ?? 1000) / 1000,
+                }
+              : undefined,
           );
           this.clonedGeometryMap.set(mesh, projected);
           this.clonedGeometries.add(projected);
@@ -596,6 +899,17 @@ export class MaterialResolver {
       texture.dispose();
     }
     this.textureCache.clear();
+
+    for (const texture of this.uvTextureCloneCache.values()) {
+      texture.dispose();
+    }
+    this.uvTextureCloneCache.clear();
+
+    for (const texture of this.baseImageTextureCache.values()) {
+      texture.dispose();
+    }
+    this.baseImageTextureCache.clear();
+    this.pendingTextureLoads.clear();
 
     for (const material of this.materialCache.values()) {
       material.dispose();

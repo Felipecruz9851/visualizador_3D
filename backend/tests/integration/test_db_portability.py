@@ -638,3 +638,65 @@ def test_subconjuntos_constraints_and_set_null_cascade(db_session: Session) -> N
     assert reloaded is not None
     assert reloaded.subconjunto_id is None
 
+
+def test_alembic_upgrade_0002_to_0003_preserves_linked_acabamentos_on_sqlite(tmp_path: Path) -> None:
+    """Upgrading 0002 -> 0003 on SQLite must succeed even with existing peca_atributos_3d rows."""
+    db_file = tmp_path / "upgrade_0003.db"
+    target_url = f"sqlite:///{db_file.as_posix()}"
+    cfg = make_alembic_config(target_url)
+    eng = create_db_engine(target_url)
+    try:
+        command.upgrade(cfg, "0002_subconjuntos_3d")
+        modelo_id = uuid.uuid4().hex
+        acab_id = uuid.uuid4().hex
+        peca_id = uuid.uuid4().hex
+        atr_id = uuid.uuid4().hex
+        with eng.begin() as conn:
+            conn.execute(
+                text(
+                    "INSERT INTO modelos_3d (id, cod_modelo, unidade_medida, glb_storage_key, "
+                    "glb_nome_original, glb_tamanho_bytes, glb_sha256, glb_versao) "
+                    "VALUES (:id, 'M1', 'mm', 'modelos/m1/v1_aaaa1111.glb', 'm1.glb', 100, :sha, 1)"
+                ),
+                {"id": modelo_id, "sha": "a" * 64},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO acabamentos (id, codigo_acabamento, categoria, descricao, cor_hex, codigo_lamina) "
+                    "VALUES (:id, 'AC-1', 'madeira', 'Carvalho', '#8C6239', 'LAM-1')"
+                ),
+                {"id": acab_id},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO pecas_3d (id, modelo_id, rotulo_exibicao, dim_x, dim_y, dim_z, "
+                    "tem_material_glb, visivel_padrao, status_conciliacao, ordem_exibicao) "
+                    "VALUES (:id, :mid, 'Tampo', 1000, 30, 600, 1, 1, 'ativa', 0)"
+                ),
+                {"id": peca_id, "mid": modelo_id},
+            )
+            conn.execute(
+                text(
+                    "INSERT INTO peca_atributos_3d (id, peca_id, acabamento_id, sentido_veio) "
+                    "VALUES (:id, :pid, :aid, 'comprimento')"
+                ),
+                {"id": atr_id, "pid": peca_id, "aid": acab_id},
+            )
+
+        command.upgrade(cfg, "head")
+
+        with eng.connect() as conn:
+            row = conn.execute(
+                text(
+                    "SELECT escala_textura_u, escala_textura_v, rotacao_textura_graus, usar_projecao_planar "
+                    "FROM peca_atributos_3d WHERE id = :id"
+                ),
+                {"id": atr_id},
+            ).one()
+            assert float(row[0]) == 1.0
+            assert float(row[1]) == 1.0
+            assert float(row[2]) == 0.0
+            assert bool(row[3]) is False
+    finally:
+        eng.dispose()
+

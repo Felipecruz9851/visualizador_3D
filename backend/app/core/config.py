@@ -18,6 +18,8 @@ class Settings(BaseSettings):
     FRONTEND_DIST_DIR: Path = BACKEND_DIR.parent / "frontend" / "dist"
     AUTO_MIGRATE: bool = True
     MAX_GLB_SIZE_BYTES: int = Field(default=104_857_600, gt=0)
+    MAX_USDZ_SIZE_BYTES: int = Field(default=52_428_800, gt=0)
+    MAX_USDZ_UNCOMPRESSED_BYTES: int = Field(default=262_144_000, gt=0)
     CORS_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     LOG_LEVEL: str = "INFO"
     APP_VERSION: str = "1.0.0"

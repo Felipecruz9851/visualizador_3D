@@ -69,6 +69,34 @@ export async function deleteAcabamento(acabamentoId: string): Promise<void> {
   });
 }
 
+export async function uploadAcabamentoMaterialUsdz(
+  acabamentoId: string,
+  file: File,
+  atualizarCorHex = false,
+): Promise<AcabamentoResponse> {
+  const formData = new FormData();
+  formData.append("arquivo_usdz", file);
+  formData.append("atualizar_cor_hex", atualizarCorHex ? "true" : "false");
+  return apiFetch<AcabamentoResponse>(
+    `/api/v1/acabamentos/${acabamentoId}/material-usdz`,
+    {
+      method: "PUT",
+      body: formData,
+    },
+  );
+}
+
+export async function deleteAcabamentoMaterialUsdz(
+  acabamentoId: string,
+): Promise<AcabamentoResponse> {
+  return apiFetch<AcabamentoResponse>(
+    `/api/v1/acabamentos/${acabamentoId}/material-usdz`,
+    {
+      method: "DELETE",
+    },
+  );
+}
+
 export function useAcabamentosList(params?: ListAcabamentosParams) {
   return useQuery({
     queryKey: acabamentosKeys.list(params),
@@ -118,6 +146,41 @@ export function useDeleteAcabamento() {
     mutationFn: (acabamentoId: string) => deleteAcabamento(acabamentoId),
     onSuccess: () => {
       void queryClient.invalidateQueries({ queryKey: acabamentosKeys.all });
+    },
+  });
+}
+
+export function useUploadAcabamentoMaterialUsdz() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      acabamentoId,
+      file,
+      atualizarCorHex = false,
+    }: {
+      acabamentoId: string;
+      file: File;
+      atualizarCorHex?: boolean;
+    }) => uploadAcabamentoMaterialUsdz(acabamentoId, file, atualizarCorHex),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: acabamentosKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["pecas"] });
+      void queryClient.invalidateQueries({ queryKey: ["modelos"] });
+      void queryClient.invalidateQueries({ queryKey: ["modelo"] });
+    },
+  });
+}
+
+export function useDeleteAcabamentoMaterialUsdz() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (acabamentoId: string) =>
+      deleteAcabamentoMaterialUsdz(acabamentoId),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: acabamentosKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["pecas"] });
+      void queryClient.invalidateQueries({ queryKey: ["modelos"] });
+      void queryClient.invalidateQueries({ queryKey: ["modelo"] });
     },
   });
 }

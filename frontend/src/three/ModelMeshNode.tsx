@@ -1,5 +1,5 @@
 import { useEffect, useMemo } from "react";
-import type { ThreeEvent } from "@react-three/fiber";
+import { useThree, type ThreeEvent } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { PecaResponse } from "../api/types";
@@ -81,19 +81,35 @@ export function ModelMeshNode({
   const isolatedPecaId = useViewerStore((s) => s.isolatedPecaId);
   const showIgnored = useViewerStore((s) => s.showIgnored);
   const showAxisIndicator = useViewerStore((s) => s.showAxisIndicator);
+  const uvPreviewOverrides = useViewerStore((s) => s.uvPreviewOverrides);
   const selectPeca = useViewerStore((s) => s.selectPeca);
   const hoverPeca = useViewerStore((s) => s.hoverPeca);
   const setVisibleBounds = useViewerStore((s) => s.setVisibleBounds);
+  const invalidate = useThree((s) => s.invalidate);
 
   const pecasByNodeName = useMemo(() => {
     const map = new Map<string, PecaResponse>();
     for (const peca of pecas) {
       if (peca.node_name_3d !== null) {
-        map.set(peca.node_name_3d, peca);
+        const uvOverride = uvPreviewOverrides[peca.id];
+        if (uvOverride && peca.atributos) {
+          map.set(peca.node_name_3d, {
+            ...peca,
+            atributos: {
+              ...peca.atributos,
+              escala_textura_u: uvOverride.escala_textura_u,
+              escala_textura_v: uvOverride.escala_textura_v,
+              rotacao_textura_graus: uvOverride.rotacao_textura_graus,
+              usar_projecao_planar: uvOverride.usar_projecao_planar,
+            },
+          });
+        } else {
+          map.set(peca.node_name_3d, peca);
+        }
       }
     }
     return map;
-  }, [pecas]);
+  }, [pecas, uvPreviewOverrides]);
 
   const matchedScene = useMemo(() => {
     defaultMaterialResolver.captureOriginals(gltf.scene);
@@ -124,7 +140,14 @@ export function ModelMeshNode({
       matchedScene.meshToNodeName,
       pecasByNodeName,
     );
-  }, [gltf, matchedScene, pecasByNodeName]);
+    invalidate();
+  }, [gltf, matchedScene, pecasByNodeName, invalidate]);
+
+  useEffect(() => {
+    return defaultMaterialResolver.subscribe(() => {
+      invalidate();
+    });
+  }, [invalidate]);
 
   useEffect(() => {
     const visibilityState = {

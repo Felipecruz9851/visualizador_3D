@@ -1,6 +1,14 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
-import { AlertCircle, AlertTriangle, Layers, Lock, Trash2 } from "lucide-react";
-import { ApiError } from "../../api/client";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
+import {
+  AlertCircle,
+  AlertTriangle,
+  Box,
+  Layers,
+  Lock,
+  Trash2,
+  Upload,
+} from "lucide-react";
+import { ApiError, resolveApiUrl } from "../../api/client";
 import type {
   AcabamentoCreateRequest,
   AcabamentoResponse,
@@ -19,29 +27,54 @@ export interface FinishEditorPanelProps {
   finish: AcabamentoResponse | null;
   isSaving?: boolean;
   isDeleting?: boolean;
+  isUploadingUsdz?: boolean;
+  isDeletingUsdz?: boolean;
   externalError?: string | null;
   onCreate: (payload: AcabamentoCreateRequest) => Promise<AcabamentoResponse>;
   onUpdate: (
     acabamentoId: string,
     payload: AcabamentoUpdateRequest,
   ) => Promise<AcabamentoResponse>;
+  onUploadUsdz?: (
+    acabamentoId: string,
+    file: File,
+    atualizarCorHex: boolean,
+  ) => Promise<AcabamentoResponse>;
+  onDeleteUsdz?: (acabamentoId: string) => Promise<AcabamentoResponse>;
   onRequestDelete: (finish: AcabamentoResponse) => void;
   onResetToCreate: () => void;
   onApplyFinishBatch?: (finish: AcabamentoResponse) => void;
 }
 
+const MAP_CHANNEL_LABELS: Record<string, string> = {
+  map: "Albedo",
+  normalMap: "Normal",
+  roughnessMap: "Roughness",
+  metalnessMap: "Metalness",
+  aoMap: "AO",
+  clearcoatMap: "Clearcoat",
+  clearcoatRoughnessMap: "Coat Rough.",
+  emissiveMap: "Emissive",
+  alphaMap: "Alpha",
+};
+
 export function FinishEditorPanel({
   finish,
   isSaving = false,
   isDeleting = false,
+  isUploadingUsdz = false,
+  isDeletingUsdz = false,
   externalError = null,
   onCreate,
   onUpdate,
+  onUploadUsdz,
+  onDeleteUsdz,
   onRequestDelete,
   onResetToCreate,
   onApplyFinishBatch,
 }: FinishEditorPanelProps) {
   const isEditMode = finish !== null;
+  const usdzInputRef = useRef<HTMLInputElement | null>(null);
 
   const categoriaId = useId();
   const codigoId = useId();
@@ -58,6 +91,8 @@ export function FinishEditorPanel({
   const roughnessId = useId();
   const metalnessId = useId();
   const grainContrastId = useId();
+  const usdzFileId = useId();
+  const usdzAutoColorId = useId();
 
   const [categoria, setCategoria] = useState<CategoriaAcabamento>("madeira");
   const [codigoAcabamento, setCodigoAcabamento] = useState("");
@@ -71,6 +106,8 @@ export function FinishEditorPanel({
   const [roughness, setRoughness] = useState("");
   const [metalness, setMetalness] = useState("");
   const [grainContrast, setGrainContrast] = useState("");
+  const [usdzFile, setUsdzFile] = useState<File | null>(null);
+  const [atualizarCorHexFromUsdz, setAtualizarCorHexFromUsdz] = useState(true);
 
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
@@ -121,6 +158,10 @@ export function FinishEditorPanel({
     setFieldErrors({});
     setApiError(null);
     setSuccessMsg(null);
+    setUsdzFile(null);
+    if (usdzInputRef.current) {
+      usdzInputRef.current.value = "";
+    }
   }, [finish]);
 
   const buildParametrosVisuais = (): ParametrosVisuais | null => {
@@ -232,13 +273,22 @@ export function FinishEditorPanel({
             };
             break;
         }
-        await onCreate(createPayload);
-        setSuccessMsg("Acabamento cadastrado no catálogo.");
+        const created = await onCreate(createPayload);
+        if (usdzFile && onUploadUsdz) {
+          await onUploadUsdz(created.id, usdzFile, atualizarCorHexFromUsdz);
+          setSuccessMsg("Acabamento e material .usdz cadastrados no catálogo.");
+        } else {
+          setSuccessMsg("Acabamento cadastrado no catálogo.");
+        }
         setCodigoAcabamento("");
         setDescricao("");
         setCodigoLamina("");
         setCorCodigo("");
         setCodigoTecido("");
+        setUsdzFile(null);
+        if (usdzInputRef.current) {
+          usdzInputRef.current.value = "";
+        }
         setTouched({});
         setFieldErrors({});
       } else if (finish) {
@@ -258,7 +308,16 @@ export function FinishEditorPanel({
             : {}),
         };
         await onUpdate(finish.id, updatePayload);
-        setSuccessMsg("Acabamento atualizado com sucesso.");
+        if (usdzFile && onUploadUsdz) {
+          await onUploadUsdz(finish.id, usdzFile, atualizarCorHexFromUsdz);
+          setUsdzFile(null);
+          if (usdzInputRef.current) {
+            usdzInputRef.current.value = "";
+          }
+          setSuccessMsg("Acabamento e material .usdz atualizados com sucesso.");
+        } else {
+          setSuccessMsg("Acabamento atualizado com sucesso.");
+        }
       }
     } catch (err) {
       if (err instanceof ApiError) {
@@ -771,6 +830,180 @@ export function FinishEditorPanel({
           </div>
         </fieldset>
 
+        {/* USDZ Material Package Upload & Preview */}
+        <fieldset className="rounded border border-outline-subtle bg-surface p-3 space-y-2.5">
+          <legend className="px-1 text-[11px] font-medium uppercase tracking-wider text-ink-muted">
+            Material PBR (.usdz) — Opcional
+          </legend>
+
+          {isEditMode && finish?.possui_material_usdz ? (
+            <div className="rounded border border-outline-subtle bg-surface-card p-2.5 space-y-2">
+              <div className="flex items-start gap-2.5">
+                {finish.material_preview_url ? (
+                  <img
+                    src={resolveApiUrl(finish.material_preview_url)}
+                    alt={`Prévia de ${finish.codigo_acabamento}`}
+                    className="h-12 w-12 shrink-0 rounded border border-outline-base object-cover"
+                  />
+                ) : (
+                  <span
+                    className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-outline-base bg-surface-subtle"
+                    aria-hidden="true"
+                  >
+                    <Box className="h-5 w-5 text-ink-muted" />
+                  </span>
+                )}
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
+                    <span className="truncate font-mono text-xs font-medium text-ink-primary">
+                      {finish.material_usdz_nome_original ?? "material.usdz"}
+                    </span>
+                    <span className="rounded-xs border border-outline-subtle bg-surface-subtle px-1.5 py-0.5 font-mono text-[10px] text-ink-muted">
+                      v{finish.material_usdz_versao ?? 1} ·{" "}
+                      {finish.material_pbr?.shader_type ?? "USDZ"}
+                    </span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap gap-1">
+                    {Object.keys(finish.material_pbr?.maps ?? {}).map(
+                      (channel) => (
+                        <span
+                          key={channel}
+                          className="rounded-xs border border-outline-subtle bg-surface px-1.5 py-0.5 text-[10px] font-medium text-ink-muted"
+                        >
+                          {MAP_CHANNEL_LABELS[channel] ?? channel}
+                        </span>
+                      ),
+                    )}
+                    {Object.keys(finish.material_pbr?.maps ?? {}).length ===
+                    0 ? (
+                      <span className="text-[11px] text-ink-subtle">
+                        Parâmetros PBR escalares (sem mapas de imagem)
+                      </span>
+                    ) : null}
+                  </div>
+                </div>
+              </div>
+
+              {finish.material_pbr?.warnings &&
+              finish.material_pbr.warnings.length > 0 ? (
+                <div className="rounded border border-warning-border bg-warning-container px-2.5 py-1.5 text-[11px] text-warning-text">
+                  {finish.material_pbr.warnings.join(" ")}
+                </div>
+              ) : null}
+
+              {onDeleteUsdz ? (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    disabled={isDeletingUsdz || isUploadingUsdz}
+                    onClick={() => {
+                      setApiError(null);
+                      setSuccessMsg(null);
+                      void onDeleteUsdz(finish.id)
+                        .then(() =>
+                          setSuccessMsg("Material .usdz removido do acabamento."),
+                        )
+                        .catch((err) =>
+                          setApiError(
+                            err instanceof Error
+                              ? err.message
+                              : "Erro ao remover arquivo .usdz.",
+                          ),
+                        );
+                    }}
+                    className="inline-flex h-8 items-center gap-1 rounded-xs border border-error-border bg-error-container px-2.5 text-[11px] font-medium text-error-text hover:bg-error-text hover:text-white disabled:opacity-50"
+                  >
+                    <Trash2 className="h-3 w-3" aria-hidden="true" />
+                    <span>
+                      {isDeletingUsdz ? "Removendo..." : "Remover .usdz"}
+                    </span>
+                  </button>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
+          <div>
+            <label
+              htmlFor={usdzFileId}
+              className="mb-1 block text-[11px] font-medium text-ink-primary"
+            >
+              {isEditMode && finish?.possui_material_usdz
+                ? "Substituir arquivo .usdz"
+                : "Anexar arquivo .usdz"}
+            </label>
+            <input
+              ref={usdzInputRef}
+              id={usdzFileId}
+              type="file"
+              accept=".usdz"
+              onChange={(e) => {
+                const picked = e.target.files?.[0] ?? null;
+                setUsdzFile(picked);
+              }}
+              className="block w-full text-xs text-ink-primary file:mr-3 file:rounded-xs file:border file:border-outline-base file:bg-surface-card file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-ink-primary hover:file:bg-brand-off-white"
+            />
+            {usdzFile ? (
+              <p className="mt-1 font-mono text-[11px] text-ink-muted">
+                Selecionado: {usdzFile.name} (
+                {(usdzFile.size / 1024).toFixed(1)} KB)
+              </p>
+            ) : null}
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <label
+              htmlFor={usdzAutoColorId}
+              className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-ink-primary"
+            >
+              <input
+                id={usdzAutoColorId}
+                type="checkbox"
+                checked={atualizarCorHexFromUsdz}
+                onChange={(e) => setAtualizarCorHexFromUsdz(e.target.checked)}
+                className="h-3.5 w-3.5 accent-brand-off-black"
+              />
+              <span>Extrair cor base (#hex) do USDZ</span>
+            </label>
+
+            {isEditMode && finish && usdzFile && onUploadUsdz ? (
+              <button
+                type="button"
+                disabled={isUploadingUsdz}
+                onClick={() => {
+                  setApiError(null);
+                  setSuccessMsg(null);
+                  void onUploadUsdz(
+                    finish.id,
+                    usdzFile,
+                    atualizarCorHexFromUsdz,
+                  )
+                    .then(() => {
+                      setUsdzFile(null);
+                      if (usdzInputRef.current) {
+                        usdzInputRef.current.value = "";
+                      }
+                      setSuccessMsg("Pacote .usdz enviado e processado.");
+                    })
+                    .catch((err) =>
+                      setApiError(
+                        err instanceof Error
+                          ? err.message
+                          : "Erro ao processar arquivo .usdz.",
+                      ),
+                    );
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-xs border border-outline-strong bg-surface-card px-3 text-[11px] font-medium text-brand-off-black hover:bg-brand-off-black hover:text-brand-off-white disabled:opacity-50"
+              >
+                <Upload className="h-3 w-3" aria-hidden="true" />
+                <span>
+                  {isUploadingUsdz ? "Processando..." : "Enviar .usdz agora"}
+                </span>
+              </button>
+            ) : null}
+          </div>
+        </fieldset>
+
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-outline-subtle pt-4">
           {isEditMode && finish ? (
             <button
@@ -800,10 +1033,10 @@ export function FinishEditorPanel({
 
             <button
               type="submit"
-              disabled={isSaving}
+              disabled={isSaving || isUploadingUsdz}
               className="h-11 rounded bg-brand-off-black px-6 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-subtle"
             >
-              {isSaving
+              {isSaving || isUploadingUsdz
                 ? "Salvando..."
                 : isEditMode
                   ? "Salvar Alterações"

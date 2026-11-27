@@ -1,10 +1,15 @@
 """Business rules and transactional orchestration for acabamentos."""
 
+import logging
+import re
 import uuid
+from pathlib import Path
 from typing import Any
 
+from app.core.config import Settings, get_settings
 from app.core.errors import (
     AcabamentoInUseError,
+    AppError,
     ConflictError,
     ErrorCode,
     ErrorDetail,
@@ -20,9 +25,15 @@ from app.modules.acabamentos.schemas import (
     AcabamentoResponse,
     AcabamentoUpdateRequest,
     CategoriaAcabamento,
+    build_material_pbr_fields,
 )
+from app.modules.usdz_inspector import UsdzInspectionResult, UsdzInspectorError, inspect_usdz_bytes
+from app.storage.material_store import MaterialAssetStorage
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+
+logger = logging.getLogger("visualizador3d.acabamentos")
+_HEX_RE = re.compile(r"^#[0-9A-Fa-f]{6}$")
 
 _CATEGORY_REQUIRED_FIELDS: dict[str, tuple[str, ...]] = {
     CategoriaAcabamento.MADEIRA: ("codigo_lamina",),
@@ -34,6 +45,7 @@ _CATEGORY_SPECIFIC_FIELDS = ("codigo_lamina", "cor_codigo", "brilho", "textura",
 
 
 def _to_response(acabamento: Acabamento, linked_count: int) -> AcabamentoResponse:
+    usdz_fields = build_material_pbr_fields(acabamento)
     return AcabamentoResponse(
         id=acabamento.id,
         codigo_acabamento=acabamento.codigo_acabamento,
@@ -49,6 +61,7 @@ def _to_response(acabamento: Acabamento, linked_count: int) -> AcabamentoRespons
         pecas_vinculadas_count=linked_count,
         created_at=acabamento.created_at,
         updated_at=acabamento.updated_at,
+        **usdz_fields,
     )
 
 
@@ -56,11 +69,73 @@ def _enum_or_raw(value: Any) -> Any:
     return value.value if hasattr(value, "value") else value
 
 
-class AcabamentoService:
-    """Service layer enforcing category invariants, uniqueness, and deletion guards."""
+def _build_manifest_dict(
+    inspection: UsdzInspectionResult,
+    written_keys: dict[str, str],
+) -> dict[str, Any]:
+    maps_dict: dict[str, dict[str, Any]] = {}
+    for channel, asset in inspection.textures.items():
+        storage_key = written_keys.get(asset.filename)
+        if not storage_key:
+            continue
+        maps_dict[channel] = {
+            "filename": asset.filename,
+            "storage_key": storage_key,
+            "mime_type": asset.mime_type,
+            "width": asset.width,
+            "height": asset.height,
+            "color_space": asset.color_space,
+            "wrap_s": asset.wrap_s,
+            "wrap_t": asset.wrap_t,
+        }
 
-    def __init__(self, db: Session) -> None:
+    scalars_dict: dict[str, Any] = {}
+    for field_name in (
+        "diffuse_hex",
+        "roughness",
+        "metalness",
+        "clearcoat",
+        "clearcoat_roughness",
+        "ior",
+        "opacity",
+        "emissive_hex",
+    ):
+        val = getattr(inspection.scalars, field_name)
+        if val is not None:
+            scalars_dict[field_name] = val
+
+    preview_filename = (
+        inspection.preview_asset.filename
+        if inspection.preview_asset is not None
+        and inspection.preview_asset.filename in written_keys
+        else None
+    )
+    preview_storage_key = (
+        written_keys.get(preview_filename) if preview_filename else None
+    )
+
+    return {
+        "shader_type": inspection.shader_type,
+        "material_name": inspection.material_name,
+        "tile_width_mm": inspection.tile_width_mm,
+        "tile_height_mm": inspection.tile_height_mm,
+        "default_scale_u": inspection.default_scale_u,
+        "default_scale_v": inspection.default_scale_v,
+        "default_rotation_graus": inspection.default_rotation_graus,
+        "scalars": scalars_dict,
+        "maps": maps_dict,
+        "preview_filename": preview_filename,
+        "preview_storage_key": preview_storage_key,
+        "warnings": list(inspection.warnings),
+    }
+
+
+class AcabamentoService:
+    """Service layer enforcing category invariants, uniqueness, USDZ assets, and deletion guards."""
+
+    def __init__(self, db: Session, settings: Settings | None = None) -> None:
         self.db = db
+        self.settings = settings or get_settings()
         self.repo = AcabamentoRepository(db)
 
     def list_acabamentos(
@@ -276,3 +351,181 @@ class AcabamentoService:
                 f"Acabamento '{acabamento.codigo_acabamento}' está vinculado a {concurrent_count} peça(s) e não pode ser excluído.",
                 pecas_vinculadas_count=max(concurrent_count, 1),
             ) from exc
+
+        self._cleanup_acabamento_dir_best_effort(acabamento_id)
+
+    def _cleanup_version_dir_best_effort(
+        self,
+        storage: MaterialAssetStorage,
+        source_storage_key: str | None,
+    ) -> None:
+        if not source_storage_key:
+            return
+        try:
+            storage.delete_version_dir(source_storage_key)
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "Failed best-effort cleanup of USDZ version directory",
+                extra={"storage_key": source_storage_key, "error": str(exc)},
+            )
+
+    def _cleanup_acabamento_dir_best_effort(self, acabamento_id: uuid.UUID) -> None:
+        storage = MaterialAssetStorage(self.settings.STORAGE_DIR)
+        try:
+            storage.delete_acabamento_dir(acabamento_id)
+        except (OSError, ValueError) as exc:
+            logger.warning(
+                "Failed best-effort cleanup of acabamento storage directory",
+                extra={"acabamento_id": str(acabamento_id), "error": str(exc)},
+            )
+
+    def upload_material_usdz(
+        self,
+        acabamento_id: uuid.UUID,
+        *,
+        filename: str | None,
+        data: bytes,
+        atualizar_cor_hex: bool = False,
+    ) -> AcabamentoResponse:
+        """Validate, extract PBR textures/scalars from a .usdz file, and attach to Acabamento."""
+        row = self.repo.get_by_id_with_count(acabamento_id)
+        if row is None:
+            raise NotFoundError(f"Acabamento '{acabamento_id}' não encontrado.")
+        acabamento, linked_count = row
+
+        try:
+            inspection = inspect_usdz_bytes(
+                data,
+                max_size_bytes=self.settings.MAX_USDZ_SIZE_BYTES,
+                max_uncompressed_bytes=self.settings.MAX_USDZ_UNCOMPRESSED_BYTES,
+            )
+        except UsdzInspectorError as exc:
+            raise AppError(
+                exc.message,
+                status_code=exc.status_code,
+                error_code=ErrorCode(exc.error_code),
+            ) from exc
+
+        previous_storage_key = acabamento.material_usdz_storage_key
+        next_version = int(acabamento.material_usdz_versao or 0) + 1
+
+        extracted_files: dict[str, bytes] = {
+            asset.filename: asset.content_bytes
+            for asset in inspection.textures.values()
+        }
+        if inspection.preview_asset is not None:
+            extracted_files[inspection.preview_asset.filename] = (
+                inspection.preview_asset.content_bytes
+            )
+
+        storage = MaterialAssetStorage(self.settings.STORAGE_DIR)
+        source_storage_key, written_keys = storage.save_material_package(
+            acabamento.id,
+            next_version,
+            inspection.sha256,
+            data,
+            extracted_files,
+        )
+
+        manifest = _build_manifest_dict(inspection, written_keys)
+        clean_name = Path(filename or "material.usdz").name or "material.usdz"
+
+        try:
+            acabamento.material_usdz_storage_key = source_storage_key
+            acabamento.material_usdz_nome_original = clean_name[:255]
+            acabamento.material_usdz_tamanho_bytes = inspection.tamanho_bytes
+            acabamento.material_usdz_sha256 = inspection.sha256
+            acabamento.material_usdz_versao = next_version
+            acabamento.material_pbr_manifest = manifest
+            if (
+                atualizar_cor_hex
+                and inspection.scalars.diffuse_hex
+                and _HEX_RE.match(inspection.scalars.diffuse_hex)
+            ):
+                acabamento.cor_hex = inspection.scalars.diffuse_hex.upper()
+            acabamento.updated_at = utc_now()
+
+            self.repo.flush()
+            self.db.commit()
+        except Exception:
+            self.db.rollback()
+            self._cleanup_version_dir_best_effort(storage, source_storage_key)
+            raise
+
+        if previous_storage_key and previous_storage_key != source_storage_key:
+            self._cleanup_version_dir_best_effort(storage, previous_storage_key)
+
+        self.db.refresh(acabamento)
+        return _to_response(acabamento, linked_count)
+
+    def delete_material_usdz(self, acabamento_id: uuid.UUID) -> AcabamentoResponse:
+        """Detach .usdz PBR package from an Acabamento and clean up stored assets."""
+        row = self.repo.get_by_id_with_count(acabamento_id)
+        if row is None:
+            raise NotFoundError(f"Acabamento '{acabamento_id}' não encontrado.")
+        acabamento, linked_count = row
+
+        previous_storage_key = acabamento.material_usdz_storage_key
+        if previous_storage_key is not None or acabamento.material_pbr_manifest is not None:
+            acabamento.material_usdz_storage_key = None
+            acabamento.material_usdz_nome_original = None
+            acabamento.material_usdz_tamanho_bytes = None
+            acabamento.material_usdz_sha256 = None
+            acabamento.material_pbr_manifest = None
+            acabamento.updated_at = utc_now()
+            self.repo.flush()
+            self.db.commit()
+            self.db.refresh(acabamento)
+            self._cleanup_acabamento_dir_best_effort(acabamento_id)
+
+        return _to_response(acabamento, linked_count)
+
+    def resolve_material_asset(
+        self,
+        acabamento_id: uuid.UUID,
+        asset_name: str,
+    ) -> tuple[Path, str]:
+        """Resolve an extracted PBR texture, preview, or source.usdz safely from manifest."""
+        acabamento = self.repo.get_by_id(acabamento_id)
+        if acabamento is None:
+            raise NotFoundError(f"Acabamento '{acabamento_id}' não encontrado.")
+
+        manifest = acabamento.material_pbr_manifest
+        if not acabamento.material_usdz_storage_key or not isinstance(manifest, dict):
+            raise NotFoundError(
+                f"Acabamento '{acabamento_id}' não possui pacote de material .usdz vinculado."
+            )
+
+        storage_key: str | None = None
+        media_type = "application/octet-stream"
+
+        if asset_name == "source.usdz":
+            storage_key = acabamento.material_usdz_storage_key
+            media_type = "model/vnd.usdz+zip"
+        elif asset_name == manifest.get("preview_filename") and manifest.get("preview_storage_key"):
+            storage_key = str(manifest["preview_storage_key"])
+            media_type = "image/png"
+        else:
+            raw_maps = manifest.get("maps") or {}
+            if isinstance(raw_maps, dict):
+                for entry in raw_maps.values():
+                    if isinstance(entry, dict) and entry.get("filename") == asset_name:
+                        storage_key = str(entry.get("storage_key") or "")
+                        media_type = str(entry.get("mime_type") or "image/png")
+                        break
+
+        if not storage_key:
+            raise NotFoundError(
+                f"Asset '{asset_name}' não encontrado para o acabamento '{acabamento_id}'."
+            )
+
+        storage = MaterialAssetStorage(self.settings.STORAGE_DIR)
+        try:
+            resolved = storage.resolve_path(storage_key)
+        except ValueError as exc:
+            raise NotFoundError(f"Asset '{asset_name}' inválido.") from exc
+
+        if not resolved.is_file():
+            raise NotFoundError(f"Arquivo de asset '{asset_name}' ausente no armazenamento.")
+
+        return resolved, media_type

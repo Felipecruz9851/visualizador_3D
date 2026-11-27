@@ -2,7 +2,7 @@
 
 from datetime import datetime
 from enum import StrEnum
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -133,6 +133,118 @@ class AcabamentoUpdateRequest(BaseModel):
         return self
 
 
+class MaterialPbrMapAsset(BaseModel):
+    """Single extracted PBR texture map served for an Acabamento with USDZ material."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    url: str
+    mime_type: str = "image/png"
+    width: int = Field(ge=1)
+    height: int = Field(ge=1)
+    color_space: Literal["srgb", "linear"]
+    wrap_s: Literal["repeat", "clamp", "mirror"] = "repeat"
+    wrap_t: Literal["repeat", "clamp", "mirror"] = "repeat"
+
+
+class MaterialPbrScalars(BaseModel):
+    """Scalar PBR values extracted from the .usdz material."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    diffuse_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    roughness: float | None = Field(default=None, ge=0.0, le=1.0)
+    metalness: float | None = Field(default=None, ge=0.0, le=1.0)
+    clearcoat: float | None = Field(default=None, ge=0.0, le=1.0)
+    clearcoat_roughness: float | None = Field(default=None, ge=0.0, le=1.0)
+    ior: float | None = Field(default=None, ge=1.0, le=3.0)
+    opacity: float | None = Field(default=None, ge=0.0, le=1.0)
+    emissive_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+
+
+class MaterialPbrSummary(BaseModel):
+    """Normalized PBR material manifest exposed on AcabamentoSummary/Response."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    shader_type: str
+    material_name: str
+    tile_width_mm: float = Field(gt=0.0)
+    tile_height_mm: float = Field(gt=0.0)
+    default_scale_u: float = Field(gt=0.0)
+    default_scale_v: float = Field(gt=0.0)
+    default_rotation_graus: float = Field(ge=-180.0, le=180.0)
+    scalars: MaterialPbrScalars = Field(default_factory=MaterialPbrScalars)
+    maps: dict[str, MaterialPbrMapAsset] = Field(default_factory=dict)
+    warnings: list[str] = Field(default_factory=list)
+
+
+def build_material_pbr_fields(acabamento: Any) -> dict[str, Any]:
+    """Build cache-busted USDZ metadata and MaterialPbrSummary from an ORM Acabamento."""
+    manifest = getattr(acabamento, "material_pbr_manifest", None)
+    versao = int(getattr(acabamento, "material_usdz_versao", 0) or 0)
+    sha256 = getattr(acabamento, "material_usdz_sha256", None) or ""
+    storage_key = getattr(acabamento, "material_usdz_storage_key", None)
+
+    if not storage_key or not isinstance(manifest, dict) or versao <= 0:
+        return {
+            "possui_material_usdz": False,
+            "material_usdz_nome_original": None,
+            "material_usdz_tamanho_bytes": None,
+            "material_usdz_versao": versao,
+            "material_preview_url": None,
+            "material_pbr": None,
+        }
+
+    hash_prefix = sha256[:8]
+    query_suffix = f"?v={versao}&h={hash_prefix}" if hash_prefix else f"?v={versao}"
+    base_url = f"/api/v1/acabamentos/{acabamento.id}/material-assets"
+
+    preview_filename = manifest.get("preview_filename")
+    preview_url = f"{base_url}/{preview_filename}{query_suffix}" if preview_filename else None
+
+    maps_out: dict[str, MaterialPbrMapAsset] = {}
+    raw_maps = manifest.get("maps") or {}
+    if isinstance(raw_maps, dict):
+        for channel, entry in raw_maps.items():
+            if not isinstance(entry, dict) or not entry.get("filename"):
+                continue
+            maps_out[channel] = MaterialPbrMapAsset(
+                url=f"{base_url}/{entry['filename']}{query_suffix}",
+                mime_type=str(entry.get("mime_type", "image/png")),
+                width=int(entry.get("width", 1)),
+                height=int(entry.get("height", 1)),
+                color_space=entry.get("color_space", "linear"),
+                wrap_s=entry.get("wrap_s", "repeat"),
+                wrap_t=entry.get("wrap_t", "repeat"),
+            )
+
+    scalars_raw = manifest.get("scalars") or {}
+    scalars = MaterialPbrScalars.model_validate(scalars_raw) if isinstance(scalars_raw, dict) else MaterialPbrScalars()
+
+    material_pbr = MaterialPbrSummary(
+        shader_type=str(manifest.get("shader_type", "UsdPreviewSurface")),
+        material_name=str(manifest.get("material_name", "Material")),
+        tile_width_mm=float(manifest.get("tile_width_mm", 1000.0)),
+        tile_height_mm=float(manifest.get("tile_height_mm", 1000.0)),
+        default_scale_u=float(manifest.get("default_scale_u", 1.0)),
+        default_scale_v=float(manifest.get("default_scale_v", 1.0)),
+        default_rotation_graus=float(manifest.get("default_rotation_graus", 0.0)),
+        scalars=scalars,
+        maps=maps_out,
+        warnings=[str(w) for w in (manifest.get("warnings") or [])],
+    )
+
+    return {
+        "possui_material_usdz": True,
+        "material_usdz_nome_original": getattr(acabamento, "material_usdz_nome_original", None),
+        "material_usdz_tamanho_bytes": getattr(acabamento, "material_usdz_tamanho_bytes", None),
+        "material_usdz_versao": versao,
+        "material_preview_url": preview_url,
+        "material_pbr": material_pbr,
+    }
+
+
 class AcabamentoSummary(BaseModel):
     """Embedded finish summary returned inside PecaAtributosResponse."""
 
@@ -149,6 +261,35 @@ class AcabamentoSummary(BaseModel):
     textura: TexturaPintura | None = None
     codigo_tecido: str | None = None
     parametros_visuais: ParametrosVisuais | None = None
+    possui_material_usdz: bool = False
+    material_usdz_nome_original: str | None = None
+    material_usdz_tamanho_bytes: int | None = None
+    material_usdz_versao: int = Field(default=0, ge=0)
+    material_preview_url: str | None = None
+    material_pbr: MaterialPbrSummary | None = None
+
+    @classmethod
+    def from_orm_model(cls, acabamento: Any) -> "AcabamentoSummary":
+        """Build AcabamentoSummary from an ORM Acabamento instance including USDZ PBR manifest."""
+        usdz_fields = build_material_pbr_fields(acabamento)
+        return cls(
+            id=acabamento.id,
+            codigo_acabamento=acabamento.codigo_acabamento,
+            categoria=CategoriaAcabamento(acabamento.categoria),
+            descricao=acabamento.descricao,
+            cor_hex=acabamento.cor_hex,
+            codigo_lamina=acabamento.codigo_lamina,
+            cor_codigo=acabamento.cor_codigo,
+            brilho=BrilhoLaca(acabamento.brilho) if acabamento.brilho is not None else None,
+            textura=TexturaPintura(acabamento.textura) if acabamento.textura is not None else None,
+            codigo_tecido=acabamento.codigo_tecido,
+            parametros_visuais=(
+                ParametrosVisuais.model_validate(acabamento.parametros_visuais)
+                if acabamento.parametros_visuais is not None
+                else None
+            ),
+            **usdz_fields,
+        )
 
 
 class AcabamentoResponse(AcabamentoSummary):

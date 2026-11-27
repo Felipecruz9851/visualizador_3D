@@ -27,6 +27,7 @@ class ErrorCode(StrEnum):
     INVALID_GLB = "INVALID_GLB"
     GLB_NO_GEOMETRY = "GLB_NO_GEOMETRY"
     GLB_DRACO_UNSUPPORTED = "GLB_DRACO_UNSUPPORTED"
+    INVALID_USDZ = "INVALID_USDZ"
     PAYLOAD_TOO_LARGE = "PAYLOAD_TOO_LARGE"
     INVALID_STATE_TRANSITION = "INVALID_STATE_TRANSITION"
     INVALID_CATEGORY_ATTRIBUTES = "INVALID_CATEGORY_ATTRIBUTES"
@@ -129,6 +130,12 @@ class GlbDracoUnsupportedError(BadRequestError):
     """400 GLB_DRACO_UNSUPPORTED exception."""
 
     error_code = ErrorCode.GLB_DRACO_UNSUPPORTED
+
+
+class InvalidUsdzError(BadRequestError):
+    """400 INVALID_USDZ exception."""
+
+    error_code = ErrorCode.INVALID_USDZ
 
 
 class InvalidStateTransitionError(BadRequestError):

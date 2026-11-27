@@ -149,6 +149,37 @@ def _run_preflight_checks(
                         f"SHA-256 mismatch for {key}: db={row['glb_sha256']} disk={actual_sha}"
                     )
 
+        acabamentos_table = Acabamento.__table__
+        with src_engine.connect() as conn:
+            usdz_rows = conn.execute(
+                select(
+                    acabamentos_table.c.id,
+                    acabamentos_table.c.codigo_acabamento,
+                    acabamentos_table.c.material_usdz_storage_key,
+                    acabamentos_table.c.material_usdz_sha256,
+                ).where(acabamentos_table.c.material_usdz_storage_key.is_not(None))
+            ).mappings()
+            for row in usdz_rows:
+                key = str(row["material_usdz_storage_key"])
+                try:
+                    resolved = store.resolve_path(key)
+                except ValueError as exc:
+                    errors.append(
+                        f"Invalid material_usdz_storage_key '{key}' for acabamento {row['codigo_acabamento']}: {exc}"
+                    )
+                    continue
+                if not resolved.is_file():
+                    errors.append(
+                        f"Missing .usdz file on disk for acabamento {row['codigo_acabamento']}: {key}"
+                    )
+                    continue
+                if row["material_usdz_sha256"]:
+                    actual_sha = _compute_file_sha256(resolved)
+                    if actual_sha != str(row["material_usdz_sha256"]):
+                        errors.append(
+                            f"SHA-256 mismatch for {key}: db={row['material_usdz_sha256']} disk={actual_sha}"
+                        )
+
     return errors
 
 

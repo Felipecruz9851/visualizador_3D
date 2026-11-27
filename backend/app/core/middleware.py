@@ -12,6 +12,7 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 logger = logging.getLogger("visualizador3d.http")
 
 _REPLACE_GLB_PATH_RE = re.compile(r"^/api/v1/modelos/[^/]+/glb/?$")
+_UPLOAD_USDZ_PATH_RE = re.compile(r"^/api/v1/acabamentos/[^/]+/material-usdz/?$")
 
 
 def _is_glb_upload_route(method: str, path: str) -> bool:
@@ -20,6 +21,11 @@ def _is_glb_upload_route(method: str, path: str) -> bool:
     if normalized_method == "POST" and path.rstrip("/") == "/api/v1/modelos":
         return True
     return normalized_method == "PUT" and bool(_REPLACE_GLB_PATH_RE.match(path))
+
+
+def _is_usdz_upload_route(method: str, path: str) -> bool:
+    """Return True when the request targets a .usdz material upload route."""
+    return method.upper() == "PUT" and bool(_UPLOAD_USDZ_PATH_RE.match(path))
 
 
 def _extract_header(scope: Scope, target_name: bytes) -> str | None:
@@ -82,11 +88,17 @@ class RequestIdMiddleware:
 
 
 class ContentLengthGuardMiddleware:
-    """Early Content-Length check returning 413 PAYLOAD_TOO_LARGE on oversized .glb uploads."""
+    """Early Content-Length check returning 413 PAYLOAD_TOO_LARGE on oversized binary uploads."""
 
-    def __init__(self, app: ASGIApp, max_glb_size_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        max_glb_size_bytes: int,
+        max_usdz_size_bytes: int = 52_428_800,
+    ) -> None:
         self.app = app
         self.max_glb_size_bytes = max_glb_size_bytes
+        self.max_usdz_size_bytes = max_usdz_size_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -95,7 +107,16 @@ class ContentLengthGuardMiddleware:
 
         method = scope.get("method", "")
         path = scope.get("path", "")
+        max_allowed: int | None = None
+        label = ""
         if _is_glb_upload_route(method, path):
+            max_allowed = self.max_glb_size_bytes
+            label = "Arquivo .glb"
+        elif _is_usdz_upload_route(method, path):
+            max_allowed = self.max_usdz_size_bytes
+            label = "Arquivo .usdz"
+
+        if max_allowed is not None:
             raw_length = _extract_header(scope, b"content-length")
             if raw_length is not None:
                 try:
@@ -103,13 +124,13 @@ class ContentLengthGuardMiddleware:
                 except ValueError:
                     content_length = -1
 
-                if content_length > self.max_glb_size_bytes:
+                if content_length > max_allowed:
                     response = build_error_response(
                         status_code=status.HTTP_413_CONTENT_TOO_LARGE,
                         error_code=ErrorCode.PAYLOAD_TOO_LARGE,
                         message=(
-                            "Arquivo .glb excede o limite máximo permitido de "
-                            f"{self.max_glb_size_bytes} bytes."
+                            f"{label} excede o limite máximo permitido de "
+                            f"{max_allowed} bytes."
                         ),
                     )
                     await response(scope, receive, send)

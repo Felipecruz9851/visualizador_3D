@@ -78,6 +78,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     application.add_middleware(
         ContentLengthGuardMiddleware,
         max_glb_size_bytes=settings.MAX_GLB_SIZE_BYTES,
+        max_usdz_size_bytes=settings.MAX_USDZ_SIZE_BYTES,
     )
     application.add_middleware(
         CORSMiddleware,

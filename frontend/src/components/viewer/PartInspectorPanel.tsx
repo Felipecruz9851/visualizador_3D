@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { Check, Copy, ExternalLink, Eye, EyeOff, Focus } from "lucide-react";
+import { useEffect, useId, useState } from "react";
+import { Check, Copy, ExternalLink, Eye, EyeOff, Focus, RotateCcw } from "lucide-react";
 import { Link } from "react-router-dom";
+import { resolveApiUrl } from "../../api/client";
+import { useUpsertPecaAtributos } from "../../api/pecas";
 import type {
   BrilhoLaca,
   CategoriaAcabamento,
@@ -10,7 +12,11 @@ import type {
   StatusConciliacao,
   TexturaPintura,
 } from "../../api/types";
-import { isPecaVisivelNaCena, useViewerStore } from "../../store/useViewerStore";
+import {
+  isPecaVisivelNaCena,
+  useViewerStore,
+  type UvPreviewOverride,
+} from "../../store/useViewerStore";
 import { formatDimension } from "../../three/boundsCalculator";
 import { FALLBACK_GRAY_HEX } from "../../three/materialResolver";
 
@@ -77,15 +83,82 @@ export function PartInspectorPanel({
   subconjuntoMemberCount,
 }: PartInspectorPanelProps) {
   const [copiedNode, setCopiedNode] = useState(false);
+  const uvScaleSliderId = useId();
+  const uvScaleUId = useId();
+  const uvScaleVId = useId();
+  const uvRotSliderId = useId();
+  const uvRotNumId = useId();
+  const uvPlanarId = useId();
 
   const displayUnit = useViewerStore((s) => s.displayUnit);
   const hiddenPecaIds = useViewerStore((s) => s.hiddenPecaIds);
   const isolatedPecaId = useViewerStore((s) => s.isolatedPecaId);
   const showIgnored = useViewerStore((s) => s.showIgnored);
+  const uvPreviewOverrides = useViewerStore((s) => s.uvPreviewOverrides);
 
   const toggleHidePeca = useViewerStore((s) => s.toggleHidePeca);
   const showPeca = useViewerStore((s) => s.showPeca);
   const isolatePeca = useViewerStore((s) => s.isolatePeca);
+  const setUvPreviewOverride = useViewerStore((s) => s.setUvPreviewOverride);
+  const clearUvPreviewOverride = useViewerStore(
+    (s) => s.clearUvPreviewOverride,
+  );
+
+  const upsertAtributosMutation = useUpsertPecaAtributos();
+
+  const savedAtributos = selectedPeca?.atributos ?? null;
+  const activeUvOverride = selectedPeca
+    ? uvPreviewOverrides[selectedPeca.id]
+    : undefined;
+
+  const [uvScaleU, setUvScaleU] = useState(1);
+  const [uvScaleV, setUvScaleV] = useState(1);
+  const [uvScaleUStr, setUvScaleUStr] = useState("1");
+  const [uvScaleVStr, setUvScaleVStr] = useState("1");
+  const [uvLockProp, setUvLockProp] = useState(true);
+  const [uvRotDeg, setUvRotDeg] = useState(0);
+  const [uvRotDegStr, setUvRotDegStr] = useState("0");
+  const [uvPlanar, setUvPlanar] = useState(false);
+  const [uvSaveStatus, setUvSaveStatus] = useState<string | null>(null);
+  const [uvSaveError, setUvSaveError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const baseU =
+      activeUvOverride?.escala_textura_u ??
+      savedAtributos?.escala_textura_u ??
+      1;
+    const baseV =
+      activeUvOverride?.escala_textura_v ??
+      savedAtributos?.escala_textura_v ??
+      1;
+    const baseRot =
+      activeUvOverride?.rotacao_textura_graus ??
+      savedAtributos?.rotacao_textura_graus ??
+      0;
+    const basePlanar =
+      activeUvOverride?.usar_projecao_planar ??
+      savedAtributos?.usar_projecao_planar ??
+      false;
+
+    setUvScaleU(baseU);
+    setUvScaleV(baseV);
+    setUvScaleUStr(String(baseU));
+    setUvScaleVStr(String(baseV));
+    setUvLockProp(Math.abs(baseU - baseV) <= 0.0001);
+    setUvRotDeg(baseRot);
+    setUvRotDegStr(String(baseRot));
+    setUvPlanar(basePlanar);
+    setUvSaveStatus(null);
+    setUvSaveError(null);
+  }, [
+    selectedPeca?.id,
+    savedAtributos?.acabamento_id,
+    savedAtributos?.escala_textura_u,
+    savedAtributos?.escala_textura_v,
+    savedAtributos?.rotacao_textura_graus,
+    savedAtributos?.usar_projecao_planar,
+    activeUvOverride,
+  ]);
 
   if (!selectedPeca) {
     return (
@@ -289,16 +362,33 @@ export function PartInspectorPanel({
           {atributos ? (
             <div className="rounded border border-outline-subtle bg-surface-card p-3.5 space-y-3">
               <div className="flex items-start gap-3">
-                <span
-                  data-testid="inspector-finish-swatch"
-                  className="w-5 h-5 rounded-full shrink-0 border border-outline-base mt-0.5"
-                  style={{ backgroundColor: atributos.acabamento.cor_hex }}
-                />
+                {atributos.acabamento.material_preview_url ? (
+                  <img
+                    data-testid="inspector-finish-swatch"
+                    src={resolveApiUrl(atributos.acabamento.material_preview_url)}
+                    alt=""
+                    aria-hidden="true"
+                    className="w-6 h-6 rounded-full shrink-0 border border-outline-base mt-0.5 object-cover"
+                  />
+                ) : (
+                  <span
+                    data-testid="inspector-finish-swatch"
+                    className="w-5 h-5 rounded-full shrink-0 border border-outline-base mt-0.5"
+                    style={{ backgroundColor: atributos.acabamento.cor_hex }}
+                  />
+                )}
                 <div className="min-w-0 flex-1">
                   <div className="flex items-center justify-between gap-2">
-                    <span className="text-xs font-medium text-ink-muted">
-                      {CATEGORIA_LABELS[atributos.acabamento.categoria]}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-xs font-medium text-ink-muted">
+                        {CATEGORIA_LABELS[atributos.acabamento.categoria]}
+                      </span>
+                      {atributos.acabamento.possui_material_usdz ? (
+                        <span className="rounded-xs border border-outline-strong bg-brand-off-white px-1.5 py-0.5 font-mono text-[10px] font-medium text-brand-off-black">
+                          USDZ
+                        </span>
+                      ) : null}
+                    </div>
                     <span className="font-mono text-[11px] text-ink-subtle">
                       {atributos.acabamento.cor_hex}
                     </span>
@@ -406,6 +496,386 @@ export function PartInspectorPanel({
                 <div className="pt-2 border-t border-outline-subtle text-xs text-ink-muted">
                   <span className="font-medium text-ink-primary">Obs. visual: </span>
                   {atributos.observacao_visual}
+                </div>
+              )}
+
+              {(atributos.acabamento.possui_material_usdz ||
+                atributos.acabamento.categoria === "madeira" ||
+                atributos.acabamento.categoria === "tecido") && (
+                <div className="pt-3 border-t border-outline-subtle space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium uppercase tracking-[0.04em] text-ink-muted">
+                      Ajuste de Mapeamento (Escala & Rotação)
+                    </span>
+                    <label className="inline-flex cursor-pointer items-center gap-1 text-[11px] text-ink-primary">
+                      <input
+                        type="checkbox"
+                        checked={uvLockProp}
+                        onChange={(e) => {
+                          const locked = e.target.checked;
+                          setUvLockProp(locked);
+                          if (locked) {
+                            const next: UvPreviewOverride = {
+                              escala_textura_u: uvScaleU,
+                              escala_textura_v: uvScaleU,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            };
+                            setUvScaleV(uvScaleU);
+                            setUvScaleVStr(String(uvScaleU));
+                            setUvPreviewOverride(selectedPeca.id, next);
+                          }
+                        }}
+                        className="h-3 w-3 accent-brand-off-black"
+                      />
+                      <span>U = V</span>
+                    </label>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-ink-muted mb-1">
+                      <label htmlFor={uvScaleSliderId}>Escala</label>
+                      <span className="font-mono tabular-nums text-ink-primary">
+                        {uvScaleU.toFixed(2)}× / {uvScaleV.toFixed(2)}×
+                      </span>
+                    </div>
+                    <input
+                      id={uvScaleSliderId}
+                      type="range"
+                      min={0.1}
+                      max={10}
+                      step={0.05}
+                      value={Math.min(10, Math.max(0.1, uvScaleU))}
+                      onChange={(e) => {
+                        const val = Number(e.target.value);
+                        const nextV = uvLockProp ? val : uvScaleV;
+                        setUvScaleU(val);
+                        setUvScaleUStr(String(val));
+                        if (uvLockProp) {
+                          setUvScaleV(val);
+                          setUvScaleVStr(String(val));
+                        }
+                        setUvSaveStatus(null);
+                        setUvPreviewOverride(selectedPeca.id, {
+                          escala_textura_u: val,
+                          escala_textura_v: nextV,
+                          rotacao_textura_graus: uvRotDeg,
+                          usar_projecao_planar: uvPlanar,
+                        });
+                      }}
+                      className="w-full accent-brand-off-black"
+                    />
+                    <div className="mt-1.5 grid grid-cols-2 gap-2">
+                      <div>
+                        <label
+                          htmlFor={uvScaleUId}
+                          className="mb-0.5 block text-[10px] text-ink-subtle"
+                        >
+                          Escala U
+                        </label>
+                        <input
+                          id={uvScaleUId}
+                          type="number"
+                          min={0.05}
+                          max={100}
+                          step="0.05"
+                          value={uvScaleUStr}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setUvScaleUStr(raw);
+                            if (uvLockProp) {
+                              setUvScaleVStr(raw);
+                            }
+                            if (raw.trim() === "") return;
+                            const parsed = Number(raw);
+                            if (!Number.isFinite(parsed) || parsed < 0.05 || parsed > 100) {
+                              return;
+                            }
+                            const nextV = uvLockProp ? parsed : uvScaleV;
+                            setUvScaleU(parsed);
+                            if (uvLockProp) setUvScaleV(parsed);
+                            setUvSaveStatus(null);
+                            setUvPreviewOverride(selectedPeca.id, {
+                              escala_textura_u: parsed,
+                              escala_textura_v: nextV,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            });
+                          }}
+                          onBlur={() => {
+                            const parsed = Number(uvScaleUStr);
+                            const clamped = Number.isFinite(parsed)
+                              ? Math.min(100, Math.max(0.05, parsed))
+                              : uvScaleU;
+                            setUvScaleU(clamped);
+                            setUvScaleUStr(String(clamped));
+                            if (uvLockProp) {
+                              setUvScaleV(clamped);
+                              setUvScaleVStr(String(clamped));
+                            }
+                            setUvPreviewOverride(selectedPeca.id, {
+                              escala_textura_u: clamped,
+                              escala_textura_v: uvLockProp ? clamped : uvScaleV,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            });
+                          }}
+                          className="h-8 w-full rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary"
+                        />
+                      </div>
+                      <div>
+                        <label
+                          htmlFor={uvScaleVId}
+                          className="mb-0.5 block text-[10px] text-ink-subtle"
+                        >
+                          Escala V
+                        </label>
+                        <input
+                          id={uvScaleVId}
+                          type="number"
+                          min={0.05}
+                          max={100}
+                          step="0.05"
+                          disabled={uvLockProp}
+                          value={uvScaleVStr}
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setUvScaleVStr(raw);
+                            if (raw.trim() === "") return;
+                            const parsed = Number(raw);
+                            if (!Number.isFinite(parsed) || parsed < 0.05 || parsed > 100) {
+                              return;
+                            }
+                            setUvScaleV(parsed);
+                            setUvSaveStatus(null);
+                            setUvPreviewOverride(selectedPeca.id, {
+                              escala_textura_u: uvScaleU,
+                              escala_textura_v: parsed,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            });
+                          }}
+                          onBlur={() => {
+                            const parsed = Number(uvScaleVStr);
+                            const clamped = Number.isFinite(parsed)
+                              ? Math.min(100, Math.max(0.05, parsed))
+                              : uvScaleV;
+                            setUvScaleV(clamped);
+                            setUvScaleVStr(String(clamped));
+                            setUvPreviewOverride(selectedPeca.id, {
+                              escala_textura_u: uvScaleU,
+                              escala_textura_v: clamped,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            });
+                          }}
+                          className="h-8 w-full rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary disabled:cursor-not-allowed disabled:bg-surface-muted disabled:text-ink-subtle"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-ink-muted mb-1">
+                      <label htmlFor={uvRotSliderId}>Rotação (°)</label>
+                      <span className="font-mono tabular-nums text-ink-primary">
+                        {uvRotDeg}°
+                      </span>
+                    </div>
+                    <input
+                      id={uvRotSliderId}
+                      type="range"
+                      min={-180}
+                      max={180}
+                      step={1}
+                      value={uvRotDeg}
+                      onChange={(e) => {
+                        const deg = Number(e.target.value);
+                        setUvRotDeg(deg);
+                        setUvRotDegStr(String(deg));
+                        setUvSaveStatus(null);
+                        setUvPreviewOverride(selectedPeca.id, {
+                          escala_textura_u: uvScaleU,
+                          escala_textura_v: uvScaleV,
+                          rotacao_textura_graus: deg,
+                          usar_projecao_planar: uvPlanar,
+                        });
+                      }}
+                      className="w-full accent-brand-off-black"
+                    />
+                    <div className="mt-1.5 flex items-center gap-1.5">
+                      <label htmlFor={uvRotNumId} className="sr-only">
+                        Rotação em graus
+                      </label>
+                      <input
+                        id={uvRotNumId}
+                        type="number"
+                        min={-180}
+                        max={180}
+                        step="1"
+                        value={uvRotDegStr}
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setUvRotDegStr(raw);
+                          if (raw.trim() === "" || raw === "-") return;
+                          const parsed = Number(raw);
+                          if (!Number.isFinite(parsed) || parsed < -180 || parsed > 180) {
+                            return;
+                          }
+                          setUvRotDeg(parsed);
+                          setUvSaveStatus(null);
+                          setUvPreviewOverride(selectedPeca.id, {
+                            escala_textura_u: uvScaleU,
+                            escala_textura_v: uvScaleV,
+                            rotacao_textura_graus: parsed,
+                            usar_projecao_planar: uvPlanar,
+                          });
+                        }}
+                        onBlur={() => {
+                          const parsed = Number(uvRotDegStr);
+                          const clamped = Number.isFinite(parsed)
+                            ? Math.min(180, Math.max(-180, parsed))
+                            : uvRotDeg;
+                          setUvRotDeg(clamped);
+                          setUvRotDegStr(String(clamped));
+                          setUvPreviewOverride(selectedPeca.id, {
+                            escala_textura_u: uvScaleU,
+                            escala_textura_v: uvScaleV,
+                            rotacao_textura_graus: clamped,
+                            usar_projecao_planar: uvPlanar,
+                          });
+                        }}
+                        className="h-8 w-20 rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary"
+                      />
+                      {[-90, 0, 45, 90].map((preset) => (
+                        <button
+                          key={preset}
+                          type="button"
+                          onClick={() => {
+                            setUvRotDeg(preset);
+                            setUvRotDegStr(String(preset));
+                            setUvSaveStatus(null);
+                            setUvPreviewOverride(selectedPeca.id, {
+                              escala_textura_u: uvScaleU,
+                              escala_textura_v: uvScaleV,
+                              rotacao_textura_graus: preset,
+                              usar_projecao_planar: uvPlanar,
+                            });
+                          }}
+                          className={`h-8 flex-1 rounded-xs border text-[11px] font-mono ${
+                            uvRotDeg === preset
+                              ? "border-brand-off-black bg-brand-off-black text-brand-off-white"
+                              : "border-outline-subtle bg-surface-subtle text-ink-muted hover:text-ink-primary"
+                          }`}
+                        >
+                          {preset}°
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <label
+                    htmlFor={uvPlanarId}
+                    className="inline-flex cursor-pointer items-center gap-2 text-[11px] text-ink-primary"
+                  >
+                    <input
+                      id={uvPlanarId}
+                      type="checkbox"
+                      checked={uvPlanar}
+                      onChange={(e) => {
+                        const checked = e.target.checked;
+                        setUvPlanar(checked);
+                        setUvSaveStatus(null);
+                        setUvPreviewOverride(selectedPeca.id, {
+                          escala_textura_u: uvScaleU,
+                          escala_textura_v: uvScaleV,
+                          rotacao_textura_graus: uvRotDeg,
+                          usar_projecao_planar: checked,
+                        });
+                      }}
+                      className="h-3.5 w-3.5 accent-brand-off-black"
+                    />
+                    <span>Projeção planar métrica</span>
+                  </label>
+
+                  {uvSaveError ? (
+                    <p role="alert" className="text-[11px] text-error-text">
+                      {uvSaveError}
+                    </p>
+                  ) : null}
+                  {uvSaveStatus ? (
+                    <p role="status" className="text-[11px] text-success-text">
+                      {uvSaveStatus}
+                    </p>
+                  ) : null}
+
+                  <div className="grid grid-cols-2 gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setUvScaleU(1);
+                        setUvScaleV(1);
+                        setUvScaleUStr("1");
+                        setUvScaleVStr("1");
+                        setUvLockProp(true);
+                        setUvRotDeg(0);
+                        setUvRotDegStr("0");
+                        setUvPlanar(false);
+                        setUvSaveStatus(null);
+                        setUvSaveError(null);
+                        setUvPreviewOverride(selectedPeca.id, {
+                          escala_textura_u: 1,
+                          escala_textura_v: 1,
+                          rotacao_textura_graus: 0,
+                          usar_projecao_planar: false,
+                        });
+                      }}
+                      className="inline-flex h-8 items-center justify-center gap-1 rounded-xs border border-outline-base bg-surface-card px-2 text-xs font-medium text-ink-primary hover:bg-brand-off-white"
+                    >
+                      <RotateCcw className="h-3 w-3" aria-hidden="true" />
+                      <span>Restaurar</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={upsertAtributosMutation.isPending}
+                      onClick={() => {
+                        setUvSaveError(null);
+                        setUvSaveStatus(null);
+                        void upsertAtributosMutation
+                          .mutateAsync({
+                            pecaId: selectedPeca.id,
+                            data: {
+                              acabamento_id: atributos.acabamento_id,
+                              sentido_veio: atributos.sentido_veio,
+                              angulo_veio_graus: atributos.angulo_veio_graus,
+                              sentido_trama: atributos.sentido_trama,
+                              observacao_visual: atributos.observacao_visual,
+                              escala_textura_u: uvScaleU,
+                              escala_textura_v: uvScaleV,
+                              rotacao_textura_graus: uvRotDeg,
+                              usar_projecao_planar: uvPlanar,
+                            },
+                          })
+                          .then(() => {
+                            clearUvPreviewOverride(selectedPeca.id);
+                            setUvSaveStatus("Ajuste UV salvo na peça.");
+                          })
+                          .catch((err) => {
+                            setUvSaveError(
+                              err instanceof Error
+                                ? err.message
+                                : "Erro ao salvar ajuste UV.",
+                            );
+                          });
+                      }}
+                      className="inline-flex h-8 items-center justify-center rounded-xs bg-brand-off-black px-2 text-xs font-medium text-brand-off-white hover:bg-brand-eucalipto hover:text-brand-off-black disabled:opacity-50"
+                    >
+                      {upsertAtributosMutation.isPending
+                        ? "Salvando..."
+                        : "Salvar Ajuste"}
+                    </button>
+                  </div>
                 </div>
               )}
             </div>

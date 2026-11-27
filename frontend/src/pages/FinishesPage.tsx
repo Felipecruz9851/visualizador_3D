@@ -4,7 +4,9 @@ import {
   useAcabamentosList,
   useCreateAcabamento,
   useDeleteAcabamento,
+  useDeleteAcabamentoMaterialUsdz,
   useUpdateAcabamento,
+  useUploadAcabamentoMaterialUsdz,
 } from "../api/acabamentos";
 import { ApiError } from "../api/client";
 import type {
@@ -51,6 +53,8 @@ export function FinishesPage() {
   const createMutation = useCreateAcabamento();
   const updateMutation = useUpdateAcabamento();
   const deleteMutation = useDeleteAcabamento();
+  const uploadUsdzMutation = useUploadAcabamentoMaterialUsdz();
+  const deleteUsdzMutation = useDeleteAcabamentoMaterialUsdz();
 
   const items = listQuery.data?.items ?? [];
   const total = listQuery.data?.total ?? 0;
@@ -82,6 +86,32 @@ export function FinishesPage() {
       acabamentoId,
       data: payload,
     });
+    setEditingFinish(updated);
+    return updated;
+  };
+
+  const handleUploadUsdz = async (
+    acabamentoId: string,
+    file: File,
+    atualizarCorHex: boolean,
+  ): Promise<AcabamentoResponse> => {
+    setDeleteErrorBanner(null);
+    const updated = await uploadUsdzMutation.mutateAsync({
+      acabamentoId,
+      file,
+      atualizarCorHex,
+    });
+    if (editingFinish?.id === updated.id) {
+      setEditingFinish(updated);
+    }
+    return updated;
+  };
+
+  const handleDeleteUsdz = async (
+    acabamentoId: string,
+  ): Promise<AcabamentoResponse> => {
+    setDeleteErrorBanner(null);
+    const updated = await deleteUsdzMutation.mutateAsync(acabamentoId);
     setEditingFinish(updated);
     return updated;
   };
@@ -215,9 +245,13 @@ export function FinishesPage() {
             finish={editingFinish}
             isSaving={createMutation.isPending || updateMutation.isPending}
             isDeleting={deleteMutation.isPending}
+            isUploadingUsdz={uploadUsdzMutation.isPending}
+            isDeletingUsdz={deleteUsdzMutation.isPending}
             externalError={deleteErrorBanner}
             onCreate={handleCreateFinish}
             onUpdate={handleUpdateFinish}
+            onUploadUsdz={handleUploadUsdz}
+            onDeleteUsdz={handleDeleteUsdz}
             onRequestDelete={(finish) => {
               setDeleteErrorBanner(null);
               setPendingDeleteFinish(finish);

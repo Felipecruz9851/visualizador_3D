@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { Canvas, useThree } from "@react-three/fiber";
-import { OrbitControls } from "@react-three/drei";
+import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import {
   Compass,
   Eye,
@@ -407,6 +407,33 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
                 ]}
                 intensity={0.45}
               />
+
+              <Environment resolution={256} frames={1}>
+                <Lightformer
+                  form="rect"
+                  intensity={1.6}
+                  color="#FFFDF9"
+                  scale={[10, 10, 1]}
+                  position={[0, 6, 4]}
+                  rotation={[Math.PI / 3, 0, 0]}
+                />
+                <Lightformer
+                  form="rect"
+                  intensity={0.9}
+                  color="#F5EFE6"
+                  scale={[8, 6, 1]}
+                  position={[-6, 3, -4]}
+                  rotation={[0, Math.PI / 3, 0]}
+                />
+                <Lightformer
+                  form="rect"
+                  intensity={0.7}
+                  color="#ECEAE4"
+                  scale={[12, 12, 1]}
+                  position={[0, -5, 0]}
+                  rotation={[-Math.PI / 2, 0, 0]}
+                />
+              </Environment>
 
               <Suspense fallback={null}>
                 <ModelMeshNode
