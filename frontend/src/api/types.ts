@@ -1,0 +1,332 @@
+/**
+ * Strict TypeScript contracts mirroring `specs/001-visualizador-modelos-3d/contracts/openapi.yaml`.
+ */
+
+export type UnidadeMedida = "mm" | "cm" | "m";
+
+export type StatusConciliacao =
+  | "ativa"
+  | "pendente_revisao"
+  | "ausente_no_3d"
+  | "ignorada";
+
+export type CategoriaAcabamento =
+  | "madeira"
+  | "laca"
+  | "pintura_eletrostatica"
+  | "tecido";
+
+export type BrilhoLaca = "fosco" | "acetinado" | "brilho";
+
+export type TexturaPintura = "lisa" | "microtexturizada";
+
+export type SentidoVeio = "comprimento" | "largura" | "nao_aplica";
+
+export type SentidoTrama = "padrao" | "rotacionado_90";
+
+export type ErrorCode =
+  | "VALIDATION_ERROR"
+  | "NOT_FOUND"
+  | "DUPLICATE_COD_MODELO"
+  | "DUPLICATE_CODIGO_ACABAMENTO"
+  | "DUPLICATE_NODE_NAME"
+  | "DUPLICATE_SUBCONJUNTO_NOME"
+  | "ACABAMENTO_IN_USE"
+  | "INVALID_GLB"
+  | "GLB_NO_GEOMETRY"
+  | "GLB_DRACO_UNSUPPORTED"
+  | "PAYLOAD_TOO_LARGE"
+  | "INVALID_STATE_TRANSITION"
+  | "INVALID_CATEGORY_ATTRIBUTES"
+  | "LOGICAL_PART_CONVERSION_INVALID"
+  | "INTERNAL_SERVER_ERROR";
+
+export interface ErrorDetail {
+  field?: string;
+  reason?: string;
+  error_type?: string;
+  pecas_vinculadas_count?: number;
+}
+
+export interface ErrorResponse {
+  error_code: ErrorCode;
+  message: string;
+  details?: ErrorDetail[];
+  timestamp: string;
+}
+
+export interface HealthResponse {
+  status: "ok";
+  database: "ok";
+  version: string;
+}
+
+export interface ModeloCreateInput {
+  cod_modelo: string;
+  unidade_medida: UnidadeMedida;
+  nome?: string | null;
+  descricao?: string | null;
+  codigo_produto_externo?: string | null;
+  arquivo_glb: File;
+}
+
+export interface ModeloUpdateRequest {
+  cod_modelo?: string;
+  nome?: string | null;
+  descricao?: string | null;
+  codigo_produto_externo?: string | null;
+  unidade_medida?: UnidadeMedida;
+}
+
+export interface ModeloResponse {
+  id: string;
+  cod_modelo: string;
+  nome: string | null;
+  descricao: string | null;
+  codigo_produto_externo: string | null;
+  unidade_medida: UnidadeMedida;
+  glb_nome_original: string;
+  glb_tamanho_bytes: number;
+  glb_sha256: string;
+  glb_versao: number;
+  glb_download_url: string;
+  total_pecas: number;
+  pecas_pendentes_revisao: number;
+  pecas_ausentes_no_3d: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ModeloListResponse {
+  items: ModeloResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface ParametrosVisuais {
+  roughness?: number;
+  metalness?: number;
+  grain_contrast?: number;
+}
+
+export interface AcabamentoBaseFields {
+  codigo_acabamento: string;
+  descricao: string;
+  cor_hex: string;
+  parametros_visuais?: ParametrosVisuais | null;
+}
+
+export interface AcabamentoMadeiraCreate extends AcabamentoBaseFields {
+  categoria: "madeira";
+  codigo_lamina: string;
+}
+
+export interface AcabamentoLacaCreate extends AcabamentoBaseFields {
+  categoria: "laca";
+  cor_codigo: string;
+  brilho: BrilhoLaca;
+}
+
+export interface AcabamentoPinturaCreate extends AcabamentoBaseFields {
+  categoria: "pintura_eletrostatica";
+  cor_codigo: string;
+  textura: TexturaPintura;
+}
+
+export interface AcabamentoTecidoCreate extends AcabamentoBaseFields {
+  categoria: "tecido";
+  codigo_tecido: string;
+}
+
+export type AcabamentoCreateRequest =
+  | AcabamentoMadeiraCreate
+  | AcabamentoLacaCreate
+  | AcabamentoPinturaCreate
+  | AcabamentoTecidoCreate;
+
+export interface AcabamentoUpdateRequest {
+  codigo_acabamento?: string;
+  descricao?: string;
+  cor_hex?: string;
+  codigo_lamina?: string | null;
+  cor_codigo?: string | null;
+  brilho?: BrilhoLaca | null;
+  textura?: TexturaPintura | null;
+  codigo_tecido?: string | null;
+  parametros_visuais?: ParametrosVisuais | null;
+}
+
+export interface AcabamentoSummary {
+  id: string;
+  codigo_acabamento: string;
+  categoria: CategoriaAcabamento;
+  descricao: string;
+  cor_hex: string;
+  codigo_lamina: string | null;
+  cor_codigo: string | null;
+  brilho: BrilhoLaca | null;
+  textura: TexturaPintura | null;
+  codigo_tecido: string | null;
+  parametros_visuais: ParametrosVisuais | null;
+}
+
+export interface AcabamentoResponse extends AcabamentoSummary {
+  pecas_vinculadas_count: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AcabamentoListResponse {
+  items: AcabamentoResponse[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
+export interface PecaAtributosUpsertRequest {
+  acabamento_id: string;
+  sentido_veio?: SentidoVeio | null;
+  angulo_veio_graus?: number | null;
+  sentido_trama?: SentidoTrama | null;
+  observacao_visual?: string | null;
+}
+
+export interface PecaAtributosResponse {
+  id: string;
+  peca_id: string;
+  acabamento_id: string;
+  acabamento: AcabamentoSummary;
+  sentido_veio: SentidoVeio | null;
+  angulo_veio_graus: number | null;
+  sentido_trama: SentidoTrama | null;
+  observacao_visual: string | null;
+  updated_at: string;
+}
+
+export interface PecaCreateRequest {
+  rotulo_exibicao: string;
+  node_name_3d?: string | null;
+  subconjunto_id?: string | null;
+  codigo_peca_externo?: string | null;
+  dim_x?: number;
+  dim_y?: number;
+  dim_z?: number;
+  visivel_padrao?: boolean;
+  observacoes?: string | null;
+}
+
+export interface PecaUpdateRequest {
+  rotulo_exibicao?: string;
+  node_name_3d?: string | null;
+  subconjunto_id?: string | null;
+  codigo_peca_externo?: string | null;
+  dim_x?: number;
+  dim_y?: number;
+  dim_z?: number;
+  visivel_padrao?: boolean;
+  status_conciliacao?: "ativa" | "ignorada";
+  observacoes?: string | null;
+}
+
+export interface PecaResponse {
+  id: string;
+  modelo_id: string;
+  subconjunto_id?: string | null;
+  subconjunto_nome?: string | null;
+  node_name_3d: string | null;
+  node_path_3d: string | null;
+  rotulo_exibicao: string;
+  codigo_peca_externo: string | null;
+  dim_x: number;
+  dim_y: number;
+  dim_z: number;
+  tem_material_glb: boolean;
+  usa_cor_padrao_cinza: boolean;
+  cor_padrao_hex: "#9CA3AF";
+  visivel_padrao: boolean;
+  status_conciliacao: StatusConciliacao;
+  observacoes: string | null;
+  ordem_exibicao: number;
+  atributos: PecaAtributosResponse | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PecaListResponse {
+  items: PecaResponse[];
+  total: number;
+}
+
+export interface PecaAtributosBatchUpsertRequest {
+  peca_ids?: string[];
+  subconjunto_ids?: string[];
+  acabamento_id: string;
+  sentido_veio?: SentidoVeio | null;
+  angulo_veio_graus?: number | null;
+  sentido_trama?: SentidoTrama | null;
+  observacao_visual?: string | null;
+}
+
+export interface PecaAtributosBatchDeleteRequest {
+  peca_ids?: string[];
+  subconjunto_ids?: string[];
+}
+
+export interface PecaAtributosBatchResponse {
+  total_atualizadas: number;
+  pecas: PecaResponse[];
+}
+
+export interface SubconjuntoCreateRequest {
+  nome: string;
+  descricao?: string | null;
+  peca_ids?: string[];
+}
+
+export interface SubconjuntoUpdateRequest {
+  nome?: string;
+  descricao?: string | null;
+  peca_ids?: string[];
+}
+
+export interface SubconjuntoResponse {
+  id: string;
+  modelo_id: string;
+  nome: string;
+  descricao: string | null;
+  ordem_exibicao: number;
+  total_pecas: number;
+  peca_ids: string[];
+  created_at: string;
+  updated_at: string;
+}
+
+export interface SubconjuntoListResponse {
+  items: SubconjuntoResponse[];
+  total: number;
+}
+
+export interface ModeloComPecasResponse {
+  modelo: ModeloResponse;
+  pecas: PecaResponse[];
+}
+
+export interface ConciliacaoResumo {
+  idempotente: boolean;
+  versao_anterior: number;
+  versao_nova: number;
+  glb_sha256: string;
+  mantidas: number;
+  novas_pendente_revisao: number;
+  ausentes_no_3d: number;
+  reaparecidas_pendente_revisao: number;
+  ignoradas_preservadas: number;
+  logicas_preservadas: number;
+}
+
+export interface ModeloConciliacaoResponse {
+  modelo: ModeloResponse;
+  conciliacao: ConciliacaoResumo;
+  pecas: PecaResponse[];
+}

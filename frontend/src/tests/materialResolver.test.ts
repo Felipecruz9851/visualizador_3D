@@ -1,0 +1,299 @@
+import * as THREE from "three";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import type { AcabamentoSummary, PecaResponse } from "../api/types";
+import { computeGrainOrientation } from "../three/grainOrientation";
+import {
+  FALLBACK_GRAY_HEX,
+  MaterialResolver,
+  createBoxProjectedGeometry,
+  getFallbackGrayMaterial,
+  originalMaterialMap,
+} from "../three/materialResolver";
+
+function makePecaWithAcabamento(
+  acabamento: AcabamentoSummary | null,
+  overrides: {
+    tem_material_glb?: boolean;
+    sentido_veio?: "comprimento" | "largura" | "nao_aplica" | null;
+    angulo_veio_graus?: number | null;
+    sentido_trama?: "padrao" | "rotacionado_90" | null;
+  } = {},
+): PecaResponse {
+  return {
+    id: "peca-1",
+    modelo_id: "mod-1",
+    node_name_3d: "Tampo",
+    node_path_3d: "Cena/Tampo",
+    rotulo_exibicao: "Tampo",
+    codigo_peca_externo: null,
+    dim_x: 1200,
+    dim_y: 30,
+    dim_z: 600,
+    tem_material_glb: overrides.tem_material_glb ?? true,
+    usa_cor_padrao_cinza: !(overrides.tem_material_glb ?? true) && !acabamento,
+    cor_padrao_hex: "#9CA3AF",
+    visivel_padrao: true,
+    status_conciliacao: "ativa",
+    observacoes: null,
+    ordem_exibicao: 0,
+    atributos: acabamento
+      ? {
+          id: "attr-1",
+          peca_id: "peca-1",
+          acabamento_id: acabamento.id,
+          acabamento,
+          sentido_veio: overrides.sentido_veio ?? null,
+          angulo_veio_graus: overrides.angulo_veio_graus ?? null,
+          sentido_trama: overrides.sentido_trama ?? null,
+          observacao_visual: null,
+          updated_at: "2026-11-26T00:00:00Z",
+        }
+      : null,
+    created_at: "2026-11-26T00:00:00Z",
+    updated_at: "2026-11-26T00:00:00Z",
+  };
+}
+
+describe("grainOrientation & materialResolver", () => {
+  let getContextSpy: { mockRestore: () => void };
+
+  beforeEach(() => {
+    const mockCtx = {
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
+      fillRect: vi.fn(),
+      beginPath: vi.fn(),
+      moveTo: vi.fn(),
+      lineTo: vi.fn(),
+      stroke: vi.fn(),
+      clearRect: vi.fn(),
+    } as unknown as CanvasRenderingContext2D;
+
+    getContextSpy = vi
+      .spyOn(HTMLCanvasElement.prototype, "getContext")
+      .mockImplementation((contextId: string) =>
+        contextId === "2d" ? mockCtx : null,
+      );
+  });
+
+  afterEach(() => {
+    getContextSpy.mockRestore();
+  });
+
+  it("computes longest and second-longest local axes ignoring world mesh rotation", () => {
+    const legGeometry = new THREE.BoxGeometry(40, 720, 20);
+    const legMesh = new THREE.Mesh(legGeometry);
+    // Rotate strongly in world space; local Box3 must stay unaffected
+    legMesh.rotation.set(Math.PI / 3, Math.PI / 4, Math.PI / 2);
+    legMesh.updateMatrixWorld(true);
+
+    const lengthwise = computeGrainOrientation(legMesh.geometry, {
+      sentido_veio: "comprimento",
+      angulo_veio_graus: 15,
+    });
+    expect(lengthwise.longestAxis).toBe("y");
+    expect(lengthwise.secondLongestAxis).toBe("x");
+    expect(lengthwise.shortestAxis).toBe("z");
+    expect(lengthwise.baseAngleRad).toBe(0);
+    expect(lengthwise.totalAngleRad).toBeCloseTo(
+      THREE.MathUtils.degToRad(15),
+    );
+    expect(lengthwise.targetAxisVector.toArray()).toEqual([0, 1, 0]);
+
+    const widthwise = computeGrainOrientation(legMesh.geometry, {
+      sentido_veio: "largura",
+      angulo_veio_graus: null,
+    });
+    expect(widthwise.baseAngleRad).toBeCloseTo(Math.PI / 2);
+    expect(widthwise.targetAxisVector.toArray()).toEqual([1, 0, 0]);
+
+    const nonDirectional = computeGrainOrientation(legMesh.geometry, {
+      sentido_veio: "nao_aplica",
+      angulo_veio_graus: 45,
+    });
+    expect(nonDirectional.isDirectional).toBe(false);
+    expect(nonDirectional.totalAngleRad).toBe(0);
+  });
+
+  it("generates deterministic planar/triplanar UVs on cloned BufferGeometry for UV-less meshes", () => {
+    const rawGeo = new THREE.BoxGeometry(1200, 30, 600);
+    rawGeo.deleteAttribute("uv");
+    expect(rawGeo.attributes.uv).toBeUndefined();
+
+    const projected = createBoxProjectedGeometry(rawGeo);
+    expect(projected).not.toBe(rawGeo);
+    expect(rawGeo.attributes.uv).toBeUndefined();
+
+    const uvAttr = projected.attributes.uv;
+    expect(uvAttr).toBeDefined();
+    expect(uvAttr.count).toBe(rawGeo.attributes.position.count);
+    for (let i = 0; i < uvAttr.count; i += 1) {
+      const u = uvAttr.getX(i);
+      const v = uvAttr.getY(i);
+      expect(Number.isFinite(u)).toBe(true);
+      expect(Number.isFinite(v)).toBe(true);
+      expect(u).toBeGreaterThanOrEqual(0);
+      expect(u).toBeLessThanOrEqual(1);
+      expect(v).toBeGreaterThanOrEqual(0);
+      expect(v).toBeLessThanOrEqual(1);
+    }
+
+    rawGeo.dispose();
+    projected.dispose();
+  });
+
+  it("resolves Tier 1 PBR materials, restores Tier 2 via originalMaterialMap, applies Tier 3 #9CA3AF, and disposes caches", () => {
+    const resolver = new MaterialResolver();
+    const nativeMat = new THREE.MeshStandardMaterial({ color: "#112233" });
+    const uvLessGeo = new THREE.BoxGeometry(1000, 20, 500);
+    uvLessGeo.deleteAttribute("uv");
+
+    const meshWithNative = new THREE.Mesh(uvLessGeo, nativeMat);
+    const meshWithoutMat = new THREE.Mesh(new THREE.BoxGeometry(100, 100, 100));
+    const meshWithoutMat2 = new THREE.Mesh(new THREE.BoxGeometry(100, 100, 100));
+
+    const scene = new THREE.Group();
+    scene.add(meshWithNative, meshWithoutMat, meshWithoutMat2);
+    resolver.captureOriginals(scene);
+
+    expect(originalMaterialMap.get(meshWithNative)).toBe(nativeMat);
+
+    // 1. Tier 1: Madeira on UV-less geometry
+    const woodFinish: AcabamentoSummary = {
+      id: "acab-wood",
+      codigo_acabamento: "MAD-FREIJO",
+      categoria: "madeira",
+      descricao: "Freijó Natural",
+      cor_hex: "#B68D5E",
+      codigo_lamina: "LAM-01",
+      cor_codigo: null,
+      brilho: null,
+      textura: null,
+      codigo_tecido: null,
+      parametros_visuais: { grain_contrast: 0.5 },
+    };
+    const resWood = resolver.applyMaterialToMesh(
+      meshWithNative,
+      makePecaWithAcabamento(woodFinish, {
+        tem_material_glb: true,
+        sentido_veio: "comprimento",
+        angulo_veio_graus: 10,
+      }),
+    );
+    expect(resWood.tier).toBe(1);
+    expect(resWood.usedUvFallback).toBe(true);
+    expect(meshWithNative.geometry).not.toBe(uvLessGeo);
+    expect(meshWithNative.geometry.attributes.uv).toBeDefined();
+    expect(
+      (meshWithNative.material as THREE.MeshStandardMaterial).map,
+    ).toBeInstanceOf(THREE.CanvasTexture);
+
+    // 2. Tier 1: Laca gloss
+    const lacaFinish: AcabamentoSummary = {
+      id: "acab-laca",
+      codigo_acabamento: "LAC-BRANCO",
+      categoria: "laca",
+      descricao: "Laca Brilho",
+      cor_hex: "#FFFFFF",
+      codigo_lamina: null,
+      cor_codigo: "RAL-9003",
+      brilho: "brilho",
+      textura: null,
+      codigo_tecido: null,
+      parametros_visuais: null,
+    };
+    const resLaca = resolver.applyMaterialToMesh(
+      meshWithNative,
+      makePecaWithAcabamento(lacaFinish, { tem_material_glb: true }),
+    );
+    expect(resLaca.tier).toBe(1);
+    expect(meshWithNative.geometry).toBe(uvLessGeo);
+    const lacaMat = meshWithNative.material as THREE.MeshPhysicalMaterial;
+    expect(lacaMat).toBeInstanceOf(THREE.MeshPhysicalMaterial);
+    expect(lacaMat.clearcoat).toBeCloseTo(0.7);
+
+    // 3. Tier 1: Pintura Eletrostática microtexturizada + Tecido 90deg
+    const paintFinish: AcabamentoSummary = {
+      id: "acab-pin",
+      codigo_acabamento: "PIN-PRETO",
+      categoria: "pintura_eletrostatica",
+      descricao: "Preto Micro",
+      cor_hex: "#232323",
+      codigo_lamina: null,
+      cor_codigo: "RAL-9005",
+      brilho: null,
+      textura: "microtexturizada",
+      codigo_tecido: null,
+      parametros_visuais: null,
+    };
+    resolver.applyMaterialToMesh(
+      meshWithNative,
+      makePecaWithAcabamento(paintFinish, { tem_material_glb: true }),
+    );
+    expect(
+      (meshWithNative.material as THREE.MeshStandardMaterial).bumpMap,
+    ).toBeInstanceOf(THREE.CanvasTexture);
+
+    const fabricFinish: AcabamentoSummary = {
+      id: "acab-tec",
+      codigo_acabamento: "TEC-LINHO",
+      categoria: "tecido",
+      descricao: "Linho Cru",
+      cor_hex: "#D8CFC2",
+      codigo_lamina: null,
+      cor_codigo: null,
+      brilho: null,
+      textura: null,
+      codigo_tecido: "LIN-01",
+      parametros_visuais: null,
+    };
+    resolver.applyMaterialToMesh(
+      meshWithNative,
+      makePecaWithAcabamento(fabricFinish, {
+        tem_material_glb: true,
+        sentido_trama: "rotacionado_90",
+      }),
+    );
+    const fabricTex = (meshWithNative.material as THREE.MeshStandardMaterial)
+      .map as THREE.CanvasTexture;
+    expect(fabricTex.rotation).toBeCloseTo(Math.PI / 2);
+
+    // 4. Tier 2 restore (attribute removal on mesh with embedded glb material)
+    const resTier2 = resolver.applyMaterialToMesh(
+      meshWithNative,
+      makePecaWithAcabamento(null, { tem_material_glb: true }),
+    );
+    expect(resTier2.tier).toBe(2);
+    expect(meshWithNative.material).toBe(nativeMat);
+    expect(meshWithNative.geometry).toBe(uvLessGeo);
+
+    // 5. Tier 3 fallback (#9CA3AF shared singleton)
+    const resTier3a = resolver.applyMaterialToMesh(
+      meshWithoutMat,
+      makePecaWithAcabamento(null, { tem_material_glb: false }),
+    );
+    const resTier3b = resolver.applyMaterialToMesh(
+      meshWithoutMat2,
+      makePecaWithAcabamento(null, { tem_material_glb: false }),
+    );
+    expect(resTier3a.tier).toBe(3);
+    expect(resTier3b.tier).toBe(3);
+    expect(resTier3a.material).toBe(getFallbackGrayMaterial());
+    expect(resTier3b.material).toBe(resTier3a.material);
+    expect(
+      `#${getFallbackGrayMaterial().color.getHexString().toUpperCase()}`,
+    ).toBe(FALLBACK_GRAY_HEX);
+
+    // 6. GPU disposal
+    expect(resolver.cacheStats.materials).toBeGreaterThan(0);
+    expect(resolver.cacheStats.textures).toBeGreaterThan(0);
+    resolver.dispose();
+    expect(resolver.cacheStats).toEqual({
+      materials: 0,
+      textures: 0,
+      clonedGeometries: 0,
+    });
+    expect(originalMaterialMap.get(meshWithNative)).toBe(nativeMat);
+  });
+});

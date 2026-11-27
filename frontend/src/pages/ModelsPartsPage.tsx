@@ -1,0 +1,344 @@
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { useSearchParams } from "react-router-dom";
+import { Plus, X } from "lucide-react";
+import { buildGlbUrl } from "../api/client";
+import {
+  useCreateModelo,
+  useDeleteModelo,
+  useModeloDetail,
+  useModelosList,
+  useReplaceModeloGlb,
+  useUpdateModelo,
+} from "../api/modelos";
+import type {
+  ConciliacaoResumo,
+  ModeloComPecasResponse,
+  ModeloConciliacaoResponse,
+  ModeloCreateInput,
+  ModeloResponse,
+  ModeloUpdateRequest,
+} from "../api/types";
+import { ModelRegistryList } from "../components/models/ModelRegistryList";
+import { ModelUploadForm } from "../components/models/ModelUploadForm";
+import { PartsDataTable } from "../components/models/PartsDataTable";
+import { ReconciliationBanner } from "../components/models/ReconciliationBanner";
+import { useViewerStore } from "../store/useViewerStore";
+
+const MODELOS_PAGE_LIMIT = 20;
+
+export function ModelsPartsPage() {
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const urlModeloId =
+    searchParams.get("modeloId") ?? searchParams.get("modelo");
+  const urlPecaId = searchParams.get("pecaId") ?? searchParams.get("peca");
+  const urlNovo = searchParams.get("novo") === "1";
+
+  const createDialogRef = useRef<HTMLDialogElement | null>(null);
+  const createDialogTitleId = useId();
+
+  const [search, setSearch] = useState("");
+  const [offset, setOffset] = useState(0);
+  const [selectedModeloId, setSelectedModeloId] = useState<string | null>(
+    urlModeloId,
+  );
+  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(urlNovo);
+  const [lastReconciliation, setLastReconciliation] =
+    useState<ConciliacaoResumo | null>(null);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const modelosListQuery = useModelosList({
+    search,
+    limit: MODELOS_PAGE_LIMIT,
+    offset,
+  });
+
+  const modelos = modelosListQuery.data?.items ?? [];
+  const totalModelos = modelosListQuery.data?.total ?? 0;
+
+  // Keep selectedModeloId synced with URL query params or fallback to first model
+  useEffect(() => {
+    if (urlModeloId) {
+      setSelectedModeloId(urlModeloId);
+    }
+  }, [urlModeloId]);
+
+  useEffect(() => {
+    if (urlNovo) {
+      setIsCreateDialogOpen(true);
+    }
+  }, [urlNovo]);
+
+  useEffect(() => {
+    if (!selectedModeloId && modelos.length > 0) {
+      setSelectedModeloId(modelos[0].id);
+    }
+  }, [selectedModeloId, modelos]);
+
+  const selectedModeloDetail = useModeloDetail(selectedModeloId, true);
+
+  const activeModelo: ModeloResponse | null = useMemo(() => {
+    if (selectedModeloDetail.data?.modelo) {
+      return selectedModeloDetail.data.modelo;
+    }
+    return modelos.find((m) => m.id === selectedModeloId) ?? null;
+  }, [selectedModeloDetail.data, modelos, selectedModeloId]);
+
+  const createModeloMutation = useCreateModelo();
+  const updateModeloMutation = useUpdateModelo();
+  const replaceGlbMutation = useReplaceModeloGlb();
+  const deleteModeloMutation = useDeleteModelo();
+
+  useEffect(() => {
+    const dialog = createDialogRef.current;
+    if (!dialog) return;
+    if (isCreateDialogOpen && !dialog.open) {
+      dialog.showModal();
+    } else if (!isCreateDialogOpen && dialog.open) {
+      dialog.close();
+    }
+  }, [isCreateDialogOpen]);
+
+  const closeCreateDialog = () => {
+    setIsCreateDialogOpen(false);
+    if (searchParams.get("novo") === "1") {
+      const next = new URLSearchParams(searchParams);
+      next.delete("novo");
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const handleSelectModelo = (modeloId: string) => {
+    setSelectedModeloId(modeloId);
+    setLastReconciliation(null);
+    const next = new URLSearchParams(searchParams);
+    next.delete("modeloId");
+    next.set("modelo", modeloId);
+    next.delete("pecaId");
+    next.delete("peca");
+    setSearchParams(next, { replace: true });
+  };
+
+  const handleClearPecaHighlight = () => {
+    if (searchParams.has("peca") || searchParams.has("pecaId")) {
+      const next = new URLSearchParams(searchParams);
+      next.delete("peca");
+      next.delete("pecaId");
+      setSearchParams(next, { replace: true });
+    }
+  };
+
+  const handleCreateModelo = async (
+    input: ModeloCreateInput,
+  ): Promise<ModeloComPecasResponse> => {
+    const res = await createModeloMutation.mutateAsync(input);
+    setLastReconciliation(null);
+    setSelectedModeloId(res.modelo.id);
+    const next = new URLSearchParams(searchParams);
+    next.delete("novo");
+    next.delete("modeloId");
+    next.set("modelo", res.modelo.id);
+    setSearchParams(next, { replace: true });
+    setIsCreateDialogOpen(false);
+    return res;
+  };
+
+  const handleUpdateModelo = async (
+    modeloId: string,
+    data: ModeloUpdateRequest,
+  ): Promise<ModeloResponse> => {
+    const updated = await updateModeloMutation.mutateAsync({ modeloId, data });
+    if (useViewerStore.getState().activeModeloId === updated.id) {
+      useViewerStore.getState().setDisplayUnit(updated.unidade_medida);
+    }
+    return updated;
+  };
+
+  const handleReplaceGlb = async (
+    modeloId: string,
+    arquivoGlb: File,
+  ): Promise<ModeloConciliacaoResponse> => {
+    const res = await replaceGlbMutation.mutateAsync({ modeloId, arquivoGlb });
+    setLastReconciliation(res.conciliacao);
+    return res;
+  };
+
+  const handleDeleteModelo = async (modeloId: string) => {
+    setListError(null);
+    try {
+      await deleteModeloMutation.mutateAsync(modeloId);
+      if (selectedModeloId === modeloId) {
+        setSelectedModeloId(null);
+        setLastReconciliation(null);
+        const next = new URLSearchParams(searchParams);
+        next.delete("modelo");
+        next.delete("modeloId");
+        next.delete("peca");
+        next.delete("pecaId");
+        setSearchParams(next, { replace: true });
+      }
+    } catch (err) {
+      setListError(
+        err instanceof Error ? err.message : "Erro ao excluir modelo.",
+      );
+    }
+  };
+
+  const activeCacheBustedGlbUrl = activeModelo
+    ? buildGlbUrl(
+        activeModelo.glb_download_url,
+        activeModelo.glb_versao,
+        activeModelo.glb_sha256,
+      )
+    : null;
+
+  return (
+    <main className="mx-auto max-w-[1440px] space-y-6 px-8 py-8">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-subtle pb-5">
+        <div>
+          <p className="text-xs font-medium uppercase tracking-widest text-ink-subtle">
+            Gestão Técnica & Conciliação Não-Destrutiva
+          </p>
+          <h1 className="mt-1 font-serif text-4xl text-ink-primary md:text-5xl">
+            Modelos & <span className="italic">Peças</span>
+          </h1>
+          <p className="mt-1 text-sm text-ink-muted">
+            Cadastre arquivos <span className="font-mono">.glb</span>, gerencie versões sem perder edições manuais e vincule acabamentos padronizados.
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setIsCreateDialogOpen(true)}
+          className="inline-flex h-12 items-center gap-2 rounded bg-brand-off-black px-6 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black"
+        >
+          <Plus className="h-4 w-4" aria-hidden="true" />
+          <span>Cadastrar Modelo (.glb)</span>
+        </button>
+      </header>
+
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="lg:col-span-5">
+          <ModelRegistryList
+            modelos={modelos}
+            total={totalModelos}
+            limit={MODELOS_PAGE_LIMIT}
+            offset={offset}
+            search={search}
+            selectedModeloId={activeModelo?.id ?? null}
+            isLoading={modelosListQuery.isLoading}
+            isDeleting={deleteModeloMutation.isPending}
+            errorMessage={
+              listError ??
+              (modelosListQuery.error instanceof Error
+                ? modelosListQuery.error.message
+                : null)
+            }
+            onSearchChange={(val) => {
+              setSearch(val);
+              setOffset(0);
+            }}
+            onPageChange={setOffset}
+            onSelectModelo={handleSelectModelo}
+            onEditModelo={(m) => handleSelectModelo(m.id)}
+            onDeleteModelo={handleDeleteModelo}
+          />
+        </div>
+
+        <div className="lg:col-span-7">
+          {isCreateDialogOpen ? (
+            <div className="flex h-full flex-col items-center justify-center rounded border border-dashed border-outline-base bg-surface p-8 text-center">
+              <p className="text-sm font-medium text-ink-primary">
+                Formulário de novo cadastro aberto na janela modal.
+              </p>
+              <p className="mt-1 text-xs text-ink-subtle">
+                Conclua ou feche o modal para editar o modelo selecionado aqui.
+              </p>
+            </div>
+          ) : (
+            <ModelUploadForm
+              mode={activeModelo ? "edit" : "create"}
+              modelo={activeModelo}
+              isSubmittingMetadata={
+                activeModelo
+                  ? updateModeloMutation.isPending
+                  : createModeloMutation.isPending
+              }
+              isReplacingGlb={replaceGlbMutation.isPending}
+              onCreateModelo={handleCreateModelo}
+              onUpdateModelo={handleUpdateModelo}
+              onReplaceGlb={handleReplaceGlb}
+            />
+          )}
+        </div>
+      </div>
+
+      {lastReconciliation ? (
+        <ReconciliationBanner
+          conciliacao={lastReconciliation}
+          codModelo={activeModelo?.cod_modelo}
+          onDismiss={() => setLastReconciliation(null)}
+        />
+      ) : null}
+
+      {activeModelo ? (
+        <div className="space-y-2">
+          {activeCacheBustedGlbUrl ? (
+            <div className="flex items-center justify-end text-[11px] text-ink-subtle">
+              <span className="font-mono">
+                Asset ativo: {activeCacheBustedGlbUrl}
+              </span>
+            </div>
+          ) : null}
+          <PartsDataTable
+            modelo={activeModelo}
+            highlightedPecaId={urlPecaId}
+            onHighlightClear={handleClearPecaHighlight}
+          />
+        </div>
+      ) : null}
+
+      {/* New Model Upload Native Modal <dialog> (opened via + Cadastrar Modelo or ?novo=1) */}
+      <dialog
+        ref={createDialogRef}
+        aria-labelledby={createDialogTitleId}
+        onClose={() => {
+          if (createDialogRef.current) {
+            createDialogRef.current.returnValue = "";
+          }
+          closeCreateDialog();
+        }}
+        className="w-full max-w-2xl rounded border border-outline-subtle bg-surface-card p-6 text-ink-primary shadow-[0_2px_1px_rgba(0,0,0,0.04),0_16px_32px_rgba(0,0,0,0.20)]"
+      >
+        <div className="mb-4 flex items-center justify-between border-b border-outline-subtle pb-3">
+          <h1
+            id={createDialogTitleId}
+            className="text-xl font-medium text-ink-primary"
+          >
+            Novo Modelo 3D (.glb)
+          </h1>
+          <button
+            type="button"
+            onClick={closeCreateDialog}
+            aria-label="Fechar cadastro de modelo"
+            className="rounded-xs p-1 text-ink-muted hover:text-ink-primary"
+          >
+            <X className="h-4 w-4" aria-hidden="true" />
+          </button>
+        </div>
+
+        {isCreateDialogOpen ? (
+          <ModelUploadForm
+            mode="create"
+            modelo={null}
+            isSubmittingMetadata={createModeloMutation.isPending}
+            onCreateModelo={handleCreateModelo}
+            onUpdateModelo={handleUpdateModelo}
+            onReplaceGlb={handleReplaceGlb}
+            onCancelCreate={closeCreateDialog}
+          />
+        ) : null}
+      </dialog>
+    </main>
+  );
+}

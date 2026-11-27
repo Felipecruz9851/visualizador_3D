@@ -1,0 +1,187 @@
+import { create } from "zustand";
+import type { ModeloResponse, PecaResponse, UnidadeMedida } from "../api/types";
+
+export interface VisibleBounds {
+  width: number;
+  height: number;
+  depth: number;
+  visibleCount: number;
+}
+
+export interface ViewerState {
+  activeModeloId: string | null;
+  selectedPecaId: string | null;
+  hoveredPecaId: string | null;
+  hiddenPecaIds: string[];
+  isolatedPecaId: string | null;
+  showIgnored: boolean;
+  displayUnit: UnidadeMedida;
+  showGrid: boolean;
+  showFloorShadow: boolean;
+  showAxisIndicator: boolean;
+  cameraResetNonce: number;
+  visibleBounds: VisibleBounds | null;
+}
+
+export interface ViewerActions {
+  initFromModelo: (
+    modelo: Pick<ModeloResponse, "id" | "unidade_medida">,
+    pecas: ReadonlyArray<Pick<PecaResponse, "id" | "visivel_padrao">>,
+  ) => void;
+  selectPeca: (pecaId: string | null) => void;
+  hoverPeca: (pecaId: string | null) => void;
+  toggleHidePeca: (pecaId: string) => void;
+  hidePeca: (pecaId: string) => void;
+  showPeca: (pecaId: string) => void;
+  isolatePeca: (pecaId: string | null) => void;
+  showAllPecas: () => void;
+  setShowIgnored: (show: boolean) => void;
+  setDisplayUnit: (unit: UnidadeMedida) => void;
+  toggleGrid: () => void;
+  toggleFloorShadow: () => void;
+  toggleAxisIndicator: () => void;
+  triggerCameraReset: () => void;
+  setVisibleBounds: (bounds: VisibleBounds | null) => void;
+  resetViewerState: () => void;
+}
+
+export type ViewerStore = ViewerState & ViewerActions;
+
+export const INITIAL_VIEWER_STATE: ViewerState = {
+  activeModeloId: null,
+  selectedPecaId: null,
+  hoveredPecaId: null,
+  hiddenPecaIds: [],
+  isolatedPecaId: null,
+  showIgnored: false,
+  displayUnit: "mm",
+  showGrid: true,
+  showFloorShadow: true,
+  showAxisIndicator: false,
+  cameraResetNonce: 0,
+  visibleBounds: null,
+};
+
+/**
+ * Pure visibility selector evaluating whether a part is visible in the active 3D scene.
+ */
+export function isPecaVisivelNaCena(
+  peca: Pick<PecaResponse, "id" | "status_conciliacao">,
+  state: Pick<ViewerState, "showIgnored" | "isolatedPecaId" | "hiddenPecaIds">,
+): boolean {
+  if (peca.status_conciliacao === "ignorada" && !state.showIgnored) {
+    return false;
+  }
+  if (state.isolatedPecaId !== null) {
+    return peca.id === state.isolatedPecaId;
+  }
+  return !state.hiddenPecaIds.includes(peca.id);
+}
+
+export const useViewerStore = create<ViewerStore>((set) => ({
+  ...INITIAL_VIEWER_STATE,
+
+  initFromModelo: (modelo, pecas) =>
+    set((state) => {
+      const hiddenPecaIds = pecas
+        .filter((peca) => !peca.visivel_padrao)
+        .map((peca) => peca.id);
+      const isSameModelo = state.activeModeloId === modelo.id;
+      const selectedStillExists =
+        isSameModelo &&
+        state.selectedPecaId !== null &&
+        pecas.some((peca) => peca.id === state.selectedPecaId);
+
+      return {
+        activeModeloId: modelo.id,
+        selectedPecaId: selectedStillExists ? state.selectedPecaId : null,
+        hoveredPecaId: null,
+        hiddenPecaIds,
+        isolatedPecaId: null,
+        displayUnit: modelo.unidade_medida,
+        visibleBounds: isSameModelo ? state.visibleBounds : null,
+      };
+    }),
+
+  selectPeca: (pecaId) => set({ selectedPecaId: pecaId }),
+
+  hoverPeca: (pecaId) => set({ hoveredPecaId: pecaId }),
+
+  toggleHidePeca: (pecaId) =>
+    set((state) => {
+      if (state.isolatedPecaId === pecaId) {
+        const nextHidden = state.hiddenPecaIds.includes(pecaId)
+          ? state.hiddenPecaIds
+          : [...state.hiddenPecaIds, pecaId];
+        return {
+          isolatedPecaId: null,
+          hiddenPecaIds: nextHidden,
+        };
+      }
+      if (state.isolatedPecaId !== null) {
+        return {
+          isolatedPecaId: null,
+          hiddenPecaIds: state.hiddenPecaIds.filter((id) => id !== pecaId),
+        };
+      }
+      const isHidden = state.hiddenPecaIds.includes(pecaId);
+      return {
+        hiddenPecaIds: isHidden
+          ? state.hiddenPecaIds.filter((id) => id !== pecaId)
+          : [...state.hiddenPecaIds, pecaId],
+      };
+    }),
+
+  hidePeca: (pecaId) =>
+    set((state) => ({
+      isolatedPecaId:
+        state.isolatedPecaId === pecaId ? null : state.isolatedPecaId,
+      hiddenPecaIds: state.hiddenPecaIds.includes(pecaId)
+        ? state.hiddenPecaIds
+        : [...state.hiddenPecaIds, pecaId],
+    })),
+
+  showPeca: (pecaId) =>
+    set((state) => ({
+      isolatedPecaId:
+        state.isolatedPecaId !== null && state.isolatedPecaId !== pecaId
+          ? null
+          : state.isolatedPecaId,
+      hiddenPecaIds: state.hiddenPecaIds.filter((id) => id !== pecaId),
+    })),
+
+  isolatePeca: (pecaId) =>
+    set((state) => ({
+      isolatedPecaId:
+        pecaId === null
+          ? null
+          : state.isolatedPecaId === pecaId
+            ? null
+            : pecaId,
+    })),
+
+  showAllPecas: () =>
+    set({
+      hiddenPecaIds: [],
+      isolatedPecaId: null,
+    }),
+
+  setShowIgnored: (show) => set({ showIgnored: show }),
+
+  setDisplayUnit: (unit) => set({ displayUnit: unit }),
+
+  toggleGrid: () => set((state) => ({ showGrid: !state.showGrid })),
+
+  toggleFloorShadow: () =>
+    set((state) => ({ showFloorShadow: !state.showFloorShadow })),
+
+  toggleAxisIndicator: () =>
+    set((state) => ({ showAxisIndicator: !state.showAxisIndicator })),
+
+  triggerCameraReset: () =>
+    set((state) => ({ cameraResetNonce: state.cameraResetNonce + 1 })),
+
+  setVisibleBounds: (bounds) => set({ visibleBounds: bounds }),
+
+  resetViewerState: () => set({ ...INITIAL_VIEWER_STATE }),
+}));

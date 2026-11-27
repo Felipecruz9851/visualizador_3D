@@ -1,0 +1,53 @@
+import type { Config } from "tailwindcss";
+
+export default {
+  content: ["./index.html", "./src/**/*.{ts,tsx}"],
+  theme: {
+    extend: {
+      colors: {
+        "brand-off-white": "#F4F1EA",
+        "brand-off-black": "#44403B",
+        "brand-eucalipto": "#9A9A81",
+        "brand-linho": "#BBB7A4",
+        "brand-secondary-medium": "#13354F",
+        surface: "#FCF9F2",
+        studio: "#F6F3EC",
+        "surface-card": "#FFFFFF",
+        "surface-subtle": "#F5F5F4",
+        "surface-muted": "#E7E5E4",
+        "surface-dark": "#141E1E",
+        "outline-base": "#D6D3D1",
+        "outline-subtle": "#E7E5E4",
+        "outline-strong": "#44403B",
+        "ink-primary": "#2E2A26",
+        "ink-muted": "#57534E",
+        "ink-subtle": "#78716C",
+        "success-text": "#166534",
+        "success-container": "#F0FDF4",
+        "success-border": "#BBF7D0",
+        "warning-text": "#92400E",
+        "warning-container": "#FFFBEB",
+        "warning-border": "#FDE68A",
+        "error-text": "#B91C1C",
+        "error-container": "#FEE2E2",
+        "error-border": "#FECACA",
+        "fallback-gray": "#9CA3AF",
+      },
+      fontFamily: {
+        serif: ['"Instrument Serif"', "Georgia", "serif"],
+        sans: ['"Plus Jakarta Sans"', "system-ui", "sans-serif"],
+        mono: ['"JetBrains Mono"', "ui-monospace", "monospace"],
+      },
+      borderRadius: {
+        none: "0px",
+        xs: "2px",
+        DEFAULT: "4px",
+        sm: "4px",
+        md: "6px",
+        lg: "8px",
+        full: "9999px",
+      },
+    },
+  },
+  plugins: [],
+} satisfies Config;

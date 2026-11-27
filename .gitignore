@@ -1,0 +1,33 @@
+# Python / venv / caches
+.venv/
+backend/.venv/
+**/__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Frontend / Node
+*/node_modules/
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Bancos locais, secrets e logs
+*.db
+*.db-wal
+*.db-shm
+*.sqlite*
+.env
+backend/.env
+frontend/.env.local
+*.log
+*/cache*
+
+# Storage runtime (mantendo .gitkeep)
+backend/storage/modelos/*
+!backend/storage/modelos/.gitkeep
+backend/storage/acabamentos/*
+!backend/storage/acabamentos/.gitkeep

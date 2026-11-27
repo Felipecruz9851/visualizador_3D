@@ -1,0 +1,45 @@
+---
+tipo: moc
+projeto: Visualizador-3D
+tags:
+  - moc
+  - arquitetura
+---
+
+# Index — Visualizador-3D
+
+Mapa de conteúdo central do projeto **Visualizador-3D**.
+
+## Arquitetura Padrão (3 Pastas na Raiz)
+
+- `./backend/` — API modular FastAPI (`./backend/main.py`, `./backend/app/core/`, `./backend/app/db/`, `./backend/app/storage/`, `./backend/app/modules/{health,glb_inspector,modelos,acabamentos,pecas}`), contratos Pydantic v2, SQLAlchemy 2.0 + Alembic (`./backend/alembic/versions/0001_initial_schema.py`, `./backend/alembic/versions/0002_subconjuntos_3d.py`) em SQLite WAL portável para PostgreSQL 15+ (`./backend/scripts/migrate_sqlite_to_postgres.py`), subconjuntos de peças (`subconjuntos_3d`) e aplicação/remoção de acabamentos em lote, storage atômico ativo-único e inspeção/conciliação `.glb` via `pygltflib` + `trimesh`. Suíte validada em `./backend/tests/` (`unit/`, `integration/`, `contract/`).
+- `./frontend/` — Interface web Vite + React 18 + TypeScript + Tailwind CSS (Lider Design), TanStack Query (`./frontend/src/api/`), Zustand (`./frontend/src/store/useViewerStore.ts`), renderizador 3D `@react-three/fiber` + `@react-three/drei` com `/draco/` offline (`./frontend/public/draco/`) e módulos Three.js (`./frontend/src/three/`), telas `ViewerPage` (`/`), `ModelsPartsPage` (`/modelos`) e `FinishesPage` (`/acabamentos`), modais `BatchFinishModal` e `SubconjuntoModal` para gestão de subconjuntos e aplicação de materiais em lote, além da suíte Vitest (`./frontend/src/tests/`).
+- `./docs/` — Documentação técnica, vault Obsidian (`./docs/vault/`), referências (`./docs/referencias/`) e diário de bordo.
+
+## Governança e Especificações (`001-visualizador-modelos-3d`)
+
+- Constituição do Projeto: `./.specify/memory/constitution.md` (v1.0.0)
+- Especificação Funcional: `./specs/001-visualizador-modelos-3d/spec.md`
+- Checklist de Qualidade da Especificação: `./specs/001-visualizador-modelos-3d/checklists/requirements.md`
+- Plano de Implementação: `./specs/001-visualizador-modelos-3d/plan.md`
+- Pesquisa Técnica (Phase 0): `./specs/001-visualizador-modelos-3d/research.md`
+- Modelo de Dados (Phase 1): `./specs/001-visualizador-modelos-3d/data-model.md`
+- Contrato OpenAPI 3.1.0: `./specs/001-visualizador-modelos-3d/contracts/openapi.yaml`
+- Contrato UI Stitch + Lider Design: `./specs/001-visualizador-modelos-3d/contracts/ui-stitch-layout.md`
+- Guia Rápido & Validação E2E: `./specs/001-visualizador-modelos-3d/quickstart.md`
+- Lista de Tarefas Executáveis (69/69 concluídas): `./specs/001-visualizador-modelos-3d/tasks.md`
+
+## Referência Visual (Google Stitch — Lider Design)
+
+- Projeto Stitch: `4534708172598252225` (`Visualizador-3D — Lider Design`)
+- Design System Asset: `assets/9f60585f0d2944e4a0eebeb6549463bf` (`Lider Design — Oficial`, baseado em `projects/12882425912255927917`)
+- Telas DESKTOP Geradas:
+  - Tela 1 (`Visualizador 3D`): `0087b6cceac9459faeb1fc2a23f21944` → `./frontend/src/pages/ViewerPage.tsx`
+  - Tela 2 (`Modelos & Peças`): `e5c2dc8c2a7c491f896dcad95917849a` → `./frontend/src/pages/ModelsPartsPage.tsx`
+  - Tela 3 (`Catálogo de Acabamentos`): `16fe45cc458b4af89db48aa4a1bfd280` → `./frontend/src/pages/FinishesPage.tsx`
+
+## Diário de Bordo
+
+- [[LOGBOOK_INDEX]]
+- [[2026-11-26]]
+- [[2026-11-27]]

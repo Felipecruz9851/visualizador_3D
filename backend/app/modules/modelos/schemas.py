@@ -1,0 +1,390 @@
+"""Pydantic v2 request and response schemas for the modelos domain."""
+
+from datetime import datetime
+from decimal import Decimal
+from enum import StrEnum
+from typing import Any, Literal
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class UnidadeMedida(StrEnum):
+    """Display unit selected in the UI; canonical storage is always mm."""
+
+    MM = "mm"
+    CM = "cm"
+    M = "m"
+
+
+class StatusConciliacao(StrEnum):
+    """Lifecycle reconciliation state for pecas_3d."""
+
+    ATIVA = "ativa"
+    PENDENTE_REVISAO = "pendente_revisao"
+    AUSENTE_NO_3D = "ausente_no_3d"
+    IGNORADA = "ignorada"
+
+
+class CategoriaAcabamento(StrEnum):
+    """Standardized catalog finish categories."""
+
+    MADEIRA = "madeira"
+    LACA = "laca"
+    PINTURA_ELETROSTATICA = "pintura_eletrostatica"
+    TECIDO = "tecido"
+
+
+class BrilhoLaca(StrEnum):
+    """Gloss options for laca finishes."""
+
+    FOSCO = "fosco"
+    ACETINADO = "acetinado"
+    BRILHO = "brilho"
+
+
+class TexturaPintura(StrEnum):
+    """Texture options for electrostatic paint finishes."""
+
+    LISA = "lisa"
+    MICROTEXTURIZADA = "microtexturizada"
+
+
+class SentidoVeio(StrEnum):
+    """Wood grain direction options."""
+
+    COMPRIMENTO = "comprimento"
+    LARGURA = "largura"
+    NAO_APLICA = "nao_aplica"
+
+
+class SentidoTrama(StrEnum):
+    """Fabric weave orientation options."""
+
+    PADRAO = "padrao"
+    ROTACIONADO_90 = "rotacionado_90"
+
+
+_COD_MODELO_PATTERN = r"^[A-Za-z0-9._-]+$"
+_SHA256_PATTERN = r"^[0-9a-f]{64}$"
+_COR_HEX_PATTERN = r"^#[0-9A-Fa-f]{6}$"
+
+
+def blank_to_none(value: Any) -> Any:
+    """Trim strings and convert empty or whitespace-only strings to None."""
+    if isinstance(value, str):
+        stripped = value.strip()
+        return None if stripped == "" else stripped
+    return value
+
+
+def _decimal_to_float(value: Any) -> float | None:
+    """Convert Decimal values to float for JSON number serialization."""
+    if value is None:
+        return None
+    if isinstance(value, Decimal):
+        return float(value)
+    return float(value)
+
+
+class ModeloCreateInput(BaseModel):
+    """Validated multipart metadata fields for POST /api/v1/modelos."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    cod_modelo: str = Field(min_length=1, max_length=64, pattern=_COD_MODELO_PATTERN)
+    unidade_medida: UnidadeMedida = UnidadeMedida.MM
+    nome: str | None = Field(default=None, max_length=200)
+    descricao: str | None = Field(default=None, max_length=2000)
+    codigo_produto_externo: str | None = Field(default=None, max_length=100)
+
+    @field_validator("nome", "descricao", "codigo_produto_externo", mode="before")
+    @classmethod
+    def _normalize_optional_blank(cls, value: Any) -> Any:
+        return blank_to_none(value)
+
+    @field_validator("cod_modelo", "unidade_medida", mode="before")
+    @classmethod
+    def _reject_explicit_null(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("Campo obrigatório não pode ser nulo.")
+        return value
+
+
+class ModeloUpdateRequest(BaseModel):
+    """Partial metadata update payload for PATCH /api/v1/modelos/{modelo_id}."""
+
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    cod_modelo: str | None = Field(
+        default=None,
+        min_length=1,
+        max_length=64,
+        pattern=_COD_MODELO_PATTERN,
+    )
+    nome: str | None = Field(default=None, max_length=200)
+    descricao: str | None = Field(default=None, max_length=2000)
+    codigo_produto_externo: str | None = Field(default=None, max_length=100)
+    unidade_medida: UnidadeMedida | None = Field(default=None)
+
+    @field_validator("nome", "descricao", "codigo_produto_externo", mode="before")
+    @classmethod
+    def _normalize_optional_blank(cls, value: Any) -> Any:
+        return blank_to_none(value)
+
+    @field_validator("cod_modelo", "unidade_medida", mode="before")
+    @classmethod
+    def _reject_null_on_required_fields(cls, value: Any) -> Any:
+        if value is None:
+            raise ValueError("Campo não pode ser nulo.")
+        return value
+
+
+class ModeloResponse(BaseModel):
+    """Serialized Modelo3D representation with derived part counters."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    cod_modelo: str
+    nome: str | None = None
+    descricao: str | None = None
+    codigo_produto_externo: str | None = None
+    unidade_medida: UnidadeMedida
+    glb_nome_original: str
+    glb_tamanho_bytes: int = Field(ge=1)
+    glb_sha256: str = Field(min_length=64, max_length=64, pattern=_SHA256_PATTERN)
+    glb_versao: int = Field(ge=1)
+    glb_download_url: str
+    total_pecas: int = Field(ge=0)
+    pecas_pendentes_revisao: int = Field(ge=0)
+    pecas_ausentes_no_3d: int = Field(ge=0)
+    created_at: datetime
+    updated_at: datetime
+
+
+class ModeloListResponse(BaseModel):
+    """Paginated list of ModeloResponse items."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[ModeloResponse]
+    total: int = Field(ge=0)
+    limit: int = Field(ge=1)
+    offset: int = Field(ge=0)
+
+
+class ModeloParametrosVisuais(BaseModel):
+    """Local serializer matching ParametrosVisuais without cross-module schema imports."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    roughness: float | None = Field(default=None, ge=0.0, le=1.0)
+    metalness: float | None = Field(default=None, ge=0.0, le=1.0)
+    grain_contrast: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class ModeloAcabamentoSummary(BaseModel):
+    """Local serializer matching AcabamentoSummary without cross-module schema imports."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    codigo_acabamento: str
+    categoria: CategoriaAcabamento
+    descricao: str
+    cor_hex: str = Field(pattern=_COR_HEX_PATTERN)
+    codigo_lamina: str | None = None
+    cor_codigo: str | None = None
+    brilho: BrilhoLaca | None = None
+    textura: TexturaPintura | None = None
+    codigo_tecido: str | None = None
+    parametros_visuais: ModeloParametrosVisuais | None = None
+
+
+class ModeloPecaAtributosResponse(BaseModel):
+    """Local serializer matching PecaAtributosResponse without importing pecas/schemas.py."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    peca_id: UUID
+    acabamento_id: UUID
+    acabamento: ModeloAcabamentoSummary
+    sentido_veio: SentidoVeio | None = None
+    angulo_veio_graus: float | None = Field(default=None, ge=-180.0, le=180.0)
+    sentido_trama: SentidoTrama | None = None
+    observacao_visual: str | None = Field(default=None, max_length=255)
+    updated_at: datetime
+
+    @field_validator("angulo_veio_graus", mode="before")
+    @classmethod
+    def _coerce_angle_float(cls, value: Any) -> float | None:
+        return _decimal_to_float(value)
+
+
+class ModeloPecaResponse(BaseModel):
+    """Local serializer matching PecaResponse without importing pecas/schemas.py."""
+
+    model_config = ConfigDict(extra="forbid", from_attributes=True)
+
+    id: UUID
+    modelo_id: UUID
+    subconjunto_id: UUID | None = None
+    subconjunto_nome: str | None = None
+    node_name_3d: str | None = None
+    node_path_3d: str | None = None
+    rotulo_exibicao: str
+    codigo_peca_externo: str | None = None
+    dim_x: float = Field(ge=0.0, le=99999999.9999)
+    dim_y: float = Field(ge=0.0, le=99999999.9999)
+    dim_z: float = Field(ge=0.0, le=99999999.9999)
+    tem_material_glb: bool
+    usa_cor_padrao_cinza: bool
+    cor_padrao_hex: Literal["#9CA3AF"] = "#9CA3AF"
+    visivel_padrao: bool
+    status_conciliacao: StatusConciliacao
+    observacoes: str | None = None
+    ordem_exibicao: int = Field(ge=0)
+    atributos: ModeloPecaAtributosResponse | None = None
+    created_at: datetime
+    updated_at: datetime
+
+    @field_validator("dim_x", "dim_y", "dim_z", mode="before")
+    @classmethod
+    def _coerce_dim_float(cls, value: Any) -> float:
+        coerced = _decimal_to_float(value)
+        return 0.0 if coerced is None else coerced
+
+
+class ModeloComPecasResponse(BaseModel):
+    """Detailed ModeloResponse paired with its ordered PecaResponse items."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modelo: ModeloResponse
+    pecas: list[ModeloPecaResponse]
+
+
+class ConciliacaoResumo(BaseModel):
+    """Mutually exclusive non-destructive reconciliation summary counters."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    idempotente: bool
+    versao_anterior: int = Field(ge=1)
+    versao_nova: int = Field(ge=1)
+    glb_sha256: str = Field(min_length=64, max_length=64, pattern=_SHA256_PATTERN)
+    mantidas: int = Field(ge=0)
+    novas_pendente_revisao: int = Field(ge=0)
+    ausentes_no_3d: int = Field(ge=0)
+    reaparecidas_pendente_revisao: int = Field(ge=0)
+    ignoradas_preservadas: int = Field(ge=0)
+    logicas_preservadas: int = Field(ge=0)
+
+
+class ModeloConciliacaoResponse(BaseModel):
+    """Response payload for PUT /api/v1/modelos/{modelo_id}/glb."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    modelo: ModeloResponse
+    conciliacao: ConciliacaoResumo
+    pecas: list[ModeloPecaResponse]
+
+
+def build_modelo_response(
+    modelo: Any,
+    *,
+    total_pecas: int = 0,
+    pecas_pendentes_revisao: int = 0,
+    pecas_ausentes_no_3d: int = 0,
+) -> ModeloResponse:
+    """Build ModeloResponse from an ORM Modelo3D instance and aggregated part counts."""
+    return ModeloResponse(
+        id=modelo.id,
+        cod_modelo=modelo.cod_modelo,
+        nome=modelo.nome,
+        descricao=modelo.descricao,
+        codigo_produto_externo=modelo.codigo_produto_externo,
+        unidade_medida=UnidadeMedida(modelo.unidade_medida),
+        glb_nome_original=modelo.glb_nome_original,
+        glb_tamanho_bytes=modelo.glb_tamanho_bytes,
+        glb_sha256=modelo.glb_sha256,
+        glb_versao=modelo.glb_versao,
+        glb_download_url=f"/api/v1/modelos/{modelo.id}/glb",
+        total_pecas=total_pecas,
+        pecas_pendentes_revisao=pecas_pendentes_revisao,
+        pecas_ausentes_no_3d=pecas_ausentes_no_3d,
+        created_at=modelo.created_at,
+        updated_at=modelo.updated_at,
+    )
+
+
+def build_peca_response(peca: Any) -> ModeloPecaResponse:
+    """Build local PecaResponse-compatible schema from an ORM Peca3D instance."""
+    attrs_obj = peca.atributos
+    atributos_resp: ModeloPecaAtributosResponse | None = None
+    if attrs_obj is not None:
+        acab = attrs_obj.acabamento
+        param_vis = (
+            ModeloParametrosVisuais.model_validate(acab.parametros_visuais)
+            if acab.parametros_visuais is not None
+            else None
+        )
+        atributos_resp = ModeloPecaAtributosResponse(
+            id=attrs_obj.id,
+            peca_id=attrs_obj.peca_id,
+            acabamento_id=attrs_obj.acabamento_id,
+            acabamento=ModeloAcabamentoSummary(
+                id=acab.id,
+                codigo_acabamento=acab.codigo_acabamento,
+                categoria=CategoriaAcabamento(acab.categoria),
+                descricao=acab.descricao,
+                cor_hex=acab.cor_hex,
+                codigo_lamina=acab.codigo_lamina,
+                cor_codigo=acab.cor_codigo,
+                brilho=BrilhoLaca(acab.brilho) if acab.brilho is not None else None,
+                textura=TexturaPintura(acab.textura) if acab.textura is not None else None,
+                codigo_tecido=acab.codigo_tecido,
+                parametros_visuais=param_vis,
+            ),
+            sentido_veio=(
+                SentidoVeio(attrs_obj.sentido_veio)
+                if attrs_obj.sentido_veio is not None
+                else None
+            ),
+            angulo_veio_graus=_decimal_to_float(attrs_obj.angulo_veio_graus),
+            sentido_trama=(
+                SentidoTrama(attrs_obj.sentido_trama)
+                if attrs_obj.sentido_trama is not None
+                else None
+            ),
+            observacao_visual=attrs_obj.observacao_visual,
+            updated_at=attrs_obj.updated_at,
+        )
+
+    usa_cor_padrao_cinza = (not bool(peca.tem_material_glb)) and (attrs_obj is None)
+    return ModeloPecaResponse(
+        id=peca.id,
+        modelo_id=peca.modelo_id,
+        subconjunto_id=peca.subconjunto_id,
+        subconjunto_nome=peca.subconjunto.nome if peca.subconjunto is not None else None,
+        node_name_3d=peca.node_name_3d,
+        node_path_3d=peca.node_path_3d,
+        rotulo_exibicao=peca.rotulo_exibicao,
+        codigo_peca_externo=peca.codigo_peca_externo,
+        dim_x=float(peca.dim_x),
+        dim_y=float(peca.dim_y),
+        dim_z=float(peca.dim_z),
+        tem_material_glb=bool(peca.tem_material_glb),
+        usa_cor_padrao_cinza=usa_cor_padrao_cinza,
+        cor_padrao_hex="#9CA3AF",
+        visivel_padrao=bool(peca.visivel_padrao),
+        status_conciliacao=StatusConciliacao(peca.status_conciliacao),
+        observacoes=peca.observacoes,
+        ordem_exibicao=peca.ordem_exibicao,
+        atributos=atributos_resp,
+        created_at=peca.created_at,
+        updated_at=peca.updated_at,
+    )

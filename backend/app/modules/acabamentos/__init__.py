@@ -1,0 +1,1 @@
+"""Acabamentos domain module."""

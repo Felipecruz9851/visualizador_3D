@@ -1,0 +1,1762 @@
+openapi: 3.1.0
+info:
+  title: Visualizador-3D API
+  version: 1.0.0
+  description: >
+    API REST modular desacoplada para cadastro de Modelos 3D (.glb), inspeção e
+    conciliação não-destrutiva de peças geométricas, gestão de atributos visuais
+    (orientação física de veio/trama) e catálogo padronizado de acabamentos.
+
+servers:
+  - url: http://localhost:8000
+    description: Servidor de desenvolvimento local
+
+tags:
+  - name: Health
+    description: Verificação de saúde e disponibilidade do serviço
+  - name: Modelos
+    description: CRUD de Modelos 3D, upload inicial .glb, download binário e conciliação não-destrutiva
+  - name: Pecas
+    description: Gestão de peças extraídas ou lógicas e vinculação de acabamentos/veio/trama
+  - name: Acabamentos
+    description: Catálogo padronizado de acabamentos (madeira, laca, pintura_eletrostatica, tecido)
+
+paths:
+  /api/v1/health:
+    get:
+      tags: [Health]
+      summary: Healthcheck do serviço e banco de dados
+      operationId: getHealth
+      responses:
+        "200":
+          description: Serviço operacional
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthResponse"
+
+  /api/v1/modelos:
+    get:
+      tags: [Modelos]
+      summary: Listar modelos 3D cadastrados
+      description: >
+        Retorna modelos ordenados deterministicamente por `created_at DESC, cod_modelo ASC, id ASC`.
+      operationId: listModelos
+      parameters:
+        - name: search
+          in: query
+          description: Filtra por cod_modelo, nome ou codigo_produto_externo (case-insensitive)
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Lista paginada de modelos 3D
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloListResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Modelos]
+      summary: Cadastrar novo modelo 3D com upload e varredura automática de .glb
+      description: >
+        Valida integridade e tamanho do arquivo `.glb` (máximo 100 MB /
+        `MAX_GLB_SIZE_BYTES = 104857600`), persiste o modelo com `unidade_medida` padrão `'mm'`
+        (unidade canônica de armazenamento para `dim_x`, `dim_y`, `dim_z`) e captura todas as
+        peças geométricas em `status_conciliacao = "pendente_revisao"`.
+      operationId: createModelo
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/ModeloCreateMultipart"
+      responses:
+        "201":
+          description: Modelo cadastrado e peças capturadas com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloComPecasResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    get:
+      tags: [Modelos]
+      summary: Consultar detalhes de um modelo 3D e suas peças
+      description: >
+        Retorna os dados do modelo e suas peças ordenadas deterministicamente por
+        `ordem_exibicao ASC, rotulo_exibicao ASC, id ASC`.
+      operationId: getModelo
+      parameters:
+        - name: incluir_ignoradas
+          in: query
+          description: Quando false, omite peças com status ignorada da listagem aninhada
+          schema:
+            type: boolean
+            default: true
+      responses:
+        "200":
+          description: Detalhes do modelo 3D e lista de peças vinculadas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloComPecasResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    patch:
+      tags: [Modelos]
+      summary: Atualizar metadados cadastrais de um modelo 3D
+      operationId: updateModelo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ModeloUpdateRequest"
+      responses:
+        "200":
+          description: Metadados do modelo atualizados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Modelos]
+      summary: Excluir modelo 3D, suas peças em cascata e arquivo .glb armazenado
+      operationId: deleteModelo
+      responses:
+        "204":
+          description: Modelo excluído com sucesso
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/glb:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    get:
+      tags: [Modelos]
+      summary: Baixar o arquivo .glb ativo do modelo 3D
+      description: >
+        Retorna o binário glTF 2.0 (.glb) ativo do modelo. Aceita parâmetros opcionais de
+        cache-busting `v` e `h` (usados pelo frontend sobre o caminho base `glb_download_url`).
+      operationId: downloadModeloGlb
+      parameters:
+        - name: v
+          in: query
+          required: false
+          description: Versão do arquivo (`glb_versao`) para invalidação determinística de cache
+          schema:
+            type: integer
+            minimum: 1
+        - name: h
+          in: query
+          required: false
+          description: Prefixo/hash SHA-256 (`glb_sha256`) para invalidação determinística de cache
+          schema:
+            type: string
+            minLength: 8
+            maxLength: 64
+            pattern: "^[0-9a-f]+$"
+      responses:
+        "200":
+          description: Fluxo binário glTF 2.0 (.glb)
+          headers:
+            ETag:
+              description: SHA-256 entre aspas do arquivo .glb ativo
+              schema:
+                type: string
+            Cache-Control:
+              description: Diretiva de cache HTTP (`private, max-age=31536000, immutable` quando versionado por `v`/`h`, ou `private, must-revalidate` sem query)
+              schema:
+                type: string
+            Content-Disposition:
+              description: Nome do arquivo sugerido para download
+              schema:
+                type: string
+          content:
+            model/gltf-binary:
+              schema:
+                type: string
+                format: binary
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    put:
+      tags: [Modelos]
+      summary: Substituir arquivo .glb executando conciliação não-destrutiva das peças
+      description: >
+        Aceita `.glb` de até 100 MB (`MAX_GLB_SIZE_BYTES = 104857600`) com política de retenção
+        exclusiva da versão ativa: quando o SHA-256 difere da versão atual, após o commit no banco
+        (incrementando `glb_versao` e preservando `glb_sha256`), o arquivo `.glb` anterior
+        substituído é removido do disco. Nós inéditos (ou reaparecidos de `ausente_no_3d`) entram
+        com `status_conciliacao = "pendente_revisao"` e dimensões recalculadas na unidade canônica
+        `mm`.
+      operationId: replaceModeloGlb
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              $ref: "#/components/schemas/ModeloGlbUpload"
+      responses:
+        "200":
+          description: Arquivo .glb atualizado (ou reconhecido idempotente) com resumo da conciliação
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloConciliacaoResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "413":
+          $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/pecas:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    get:
+      tags: [Modelos, Pecas]
+      summary: Listar e filtrar peças de um modelo 3D
+      description: >
+        Retorna as peças do modelo ordenadas deterministicamente por
+        `ordem_exibicao ASC, rotulo_exibicao ASC, id ASC`. Quando o parâmetro `status`
+        é informado explicitamente (inclusive `status=ignorada`), ele tem precedência
+        sobre `incluir_ignoradas`.
+      operationId: listModeloPecas
+      parameters:
+        - name: status
+          in: query
+          description: Filtrar por status de conciliação (tem precedência sobre incluir_ignoradas)
+          schema:
+            $ref: "#/components/schemas/StatusConciliacao"
+        - name: search
+          in: query
+          description: Busca case-insensitive por rotulo_exibicao, node_name_3d ou codigo_peca_externo
+          schema:
+            type: string
+        - name: incluir_ignoradas
+          in: query
+          description: Quando false e status não foi especificado, exclui peças com status ignorada
+          schema:
+            type: boolean
+            default: true
+        - name: subconjunto_id
+          in: query
+          description: Filtrar peças pertencentes a um subconjunto específico
+          schema:
+            type: string
+            format: uuid
+      responses:
+        "200":
+          description: Lista de peças do modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaListResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Modelos, Pecas]
+      summary: Cadastrar peça lógica ou manual na tabela do modelo
+      description: >
+        Peças lógicas manuais (`node_name_3d: null`) iniciam com `status_conciliacao = "ativa"`
+        e dimensões `dim_x`, `dim_y`, `dim_z` armazenadas na unidade canônica `mm`.
+      operationId: createModeloPeca
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PecaCreateRequest"
+      responses:
+        "201":
+          description: Peça criada na tabela do modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/subconjuntos:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    get:
+      tags: [Modelos, Pecas]
+      summary: Listar subconjuntos de peças de um modelo 3D
+      operationId: listModeloSubconjuntos
+      responses:
+        "200":
+          description: Lista de subconjuntos do modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubconjuntoListResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Modelos, Pecas]
+      summary: Criar subconjunto agrupando peças de um modelo 3D
+      operationId: createModeloSubconjunto
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubconjuntoCreateRequest"
+      responses:
+        "201":
+          description: Subconjunto criado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubconjuntoResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/subconjuntos/{subconjunto_id}:
+    parameters:
+      - $ref: "#/components/parameters/SubconjuntoId"
+    patch:
+      tags: [Pecas]
+      summary: Atualizar nome, descrição ou peças membros de um subconjunto
+      operationId: updateSubconjunto
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SubconjuntoUpdateRequest"
+      responses:
+        "200":
+          description: Subconjunto atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/SubconjuntoResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Pecas]
+      summary: Excluir subconjunto preservando suas peças desagrupadas
+      operationId: deleteSubconjunto
+      responses:
+        "204":
+          description: Subconjunto excluído com sucesso
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/pecas/atributos/lote:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    put:
+      tags: [Modelos, Pecas]
+      summary: Aplicar acabamento em lote a múltiplas peças e/ou subconjuntos
+      operationId: batchUpsertPecaAtributos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PecaAtributosBatchUpsertRequest"
+      responses:
+        "200":
+          description: Acabamento aplicado em lote às peças resolvidas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaAtributosBatchResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/pecas/atributos/lote/remover:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    post:
+      tags: [Modelos, Pecas]
+      summary: Remover acabamento em lote de múltiplas peças e/ou subconjuntos
+      operationId: batchDeletePecaAtributos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PecaAtributosBatchDeleteRequest"
+      responses:
+        "200":
+          description: Vínculos de acabamento removidos em lote
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaAtributosBatchResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/pecas/{peca_id}:
+    parameters:
+      - $ref: "#/components/parameters/PecaId"
+    get:
+      tags: [Pecas]
+      summary: Consultar detalhes de uma peça 3D e seus atributos de acabamento
+      operationId: getPeca
+      responses:
+        "200":
+          description: Dados completos da peça
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    patch:
+      tags: [Pecas]
+      summary: Atualizar propriedades editáveis, visibilidade ou status de conciliação da peça
+      operationId: updatePeca
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PecaUpdateRequest"
+      responses:
+        "200":
+          description: Peça atualizada
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Pecas]
+      summary: Excluir peça da tabela do modelo
+      operationId: deletePeca
+      responses:
+        "204":
+          description: Peça excluída com sucesso
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/pecas/{peca_id}/atributos:
+    parameters:
+      - $ref: "#/components/parameters/PecaId"
+    put:
+      tags: [Pecas]
+      summary: Vincular acabamento do catálogo e orientação de veio/trama à peça
+      description: >
+        Cria ou atualiza o vínculo de acabamento da peça validando compatibilidade com
+        `acabamentos.categoria`:
+        - `madeira`: exige `sentido_veio` (`comprimento`, `largura` ou `nao_aplica`), aceita
+          `angulo_veio_graus` (`-180..180`, apenas quando `sentido_veio != nao_aplica`) e exige
+          `sentido_trama = null`.
+        - `tecido`: exige `sentido_trama` (`padrao` ou `rotacionado_90`) e exige
+          `sentido_veio = null` e `angulo_veio_graus = null`.
+        - `laca` / `pintura_eletrostatica`: exige `sentido_veio = null`, `angulo_veio_graus = null`
+          e `sentido_trama = null`.
+        Violações retornam `422 INVALID_CATEGORY_ATTRIBUTES`.
+        Ao salvar atributos de acabamento em uma peça atualmente com `status_conciliacao =
+        "pendente_revisao"`, o status é promovido automaticamente para `"ativa"`.
+      operationId: upsertPecaAtributos
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PecaAtributosUpsertRequest"
+      responses:
+        "200":
+          description: Atributos visuais da peça atualizados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Pecas]
+      summary: Remover vínculo de acabamento da peça (retornando ao material do .glb ou cinza padrão)
+      operationId: deletePecaAtributos
+      responses:
+        "200":
+          description: Vínculo de acabamento removido e estado atualizado da peça retornado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/PecaResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/acabamentos:
+    get:
+      tags: [Acabamentos]
+      summary: Listar acabamentos padronizados do catálogo
+      description: >
+        Retorna acabamentos ordenados deterministicamente por
+        `categoria ASC, codigo_acabamento ASC, id ASC`, com paginação opcional
+        via `limit` e `offset`.
+      operationId: listAcabamentos
+      parameters:
+        - name: categoria
+          in: query
+          schema:
+            $ref: "#/components/schemas/CategoriaAcabamento"
+        - name: search
+          in: query
+          description: Filtra por codigo_acabamento, descricao ou código específico da categoria (case-insensitive)
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 500
+            default: 100
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Lista de acabamentos com contagem de peças vinculadas
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoListResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Acabamentos]
+      summary: Cadastrar novo acabamento no catálogo
+      operationId: createAcabamento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcabamentoCreateRequest"
+      responses:
+        "201":
+          description: Acabamento cadastrado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/acabamentos/{acabamento_id}:
+    parameters:
+      - $ref: "#/components/parameters/AcabamentoId"
+    get:
+      tags: [Acabamentos]
+      summary: Consultar detalhes de um acabamento do catálogo
+      operationId: getAcabamento
+      responses:
+        "200":
+          description: Detalhes do acabamento
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    patch:
+      tags: [Acabamentos]
+      summary: Atualizar propriedades de um acabamento existente
+      operationId: updateAcabamento
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AcabamentoUpdateRequest"
+      responses:
+        "200":
+          description: Acabamento atualizado
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AcabamentoResponse"
+        "400":
+          $ref: "#/components/responses/BadRequestError"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Acabamentos]
+      summary: Excluir acabamento do catálogo (bloqueado se houver peças vinculadas)
+      operationId: deleteAcabamento
+      responses:
+        "204":
+          description: Acabamento excluído com sucesso
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "409":
+          $ref: "#/components/responses/ConflictError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+components:
+  parameters:
+    ModeloId:
+      name: modelo_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    PecaId:
+      name: peca_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    SubconjuntoId:
+      name: subconjunto_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AcabamentoId:
+      name: acabamento_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+
+  responses:
+    BadRequestError:
+      description: Requisição inválida ou arquivo .glb corrompido/sem geometria
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    NotFoundError:
+      description: Recurso solicitado não encontrado
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ConflictError:
+      description: Conflito de unicidade ou exclusão bloqueada por vínculos ativos
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    PayloadTooLargeError:
+      description: Arquivo .glb excede o limite máximo permitido (100 MB / MAX_GLB_SIZE_BYTES = 104857600)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    ValidationError:
+      description: Falha na validação estrita do contrato de entrada (Pydantic/FastAPI ou regras semânticas de categoria)
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+    InternalServerError:
+      description: Erro interno inesperado sem exposição de stack trace
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/ErrorResponse"
+
+  schemas:
+    UnidadeMedida:
+      type: string
+      enum: [mm, cm, m]
+      default: mm
+      description: >
+        Unidade de exibição selecionada na interface (`mm`, `cm`, `m`), com padrão canônico `mm`.
+        O armazenamento de `dim_x`, `dim_y`, `dim_z` ocorre sempre em `mm`; a troca entre `mm`,
+        `cm` e `m` altera apenas a conversão visual no frontend (`mm` ×1, `cm` ÷10, `m` ÷1000).
+
+    StatusConciliacao:
+      type: string
+      enum: [ativa, pendente_revisao, ausente_no_3d, ignorada]
+
+    CategoriaAcabamento:
+      type: string
+      enum: [madeira, laca, pintura_eletrostatica, tecido]
+
+    BrilhoLaca:
+      type: string
+      enum: [fosco, acetinado, brilho]
+
+    TexturaPintura:
+      type: string
+      enum: [lisa, microtexturizada]
+
+    SentidoVeio:
+      type: string
+      enum: [comprimento, largura, nao_aplica]
+
+    SentidoTrama:
+      type: string
+      enum: [padrao, rotacionado_90]
+
+    HealthResponse:
+      type: object
+      additionalProperties: false
+      required: [status, database, version]
+      properties:
+        status:
+          type: string
+          enum: [ok]
+        database:
+          type: string
+          enum: [ok]
+        version:
+          type: string
+
+    ErrorCode:
+      type: string
+      enum:
+        - VALIDATION_ERROR
+        - NOT_FOUND
+        - DUPLICATE_COD_MODELO
+        - DUPLICATE_CODIGO_ACABAMENTO
+        - DUPLICATE_NODE_NAME
+        - DUPLICATE_SUBCONJUNTO_NOME
+        - ACABAMENTO_IN_USE
+        - INVALID_GLB
+        - GLB_NO_GEOMETRY
+        - GLB_DRACO_UNSUPPORTED
+        - PAYLOAD_TOO_LARGE
+        - INVALID_STATE_TRANSITION
+        - INVALID_CATEGORY_ATTRIBUTES
+        - LOGICAL_PART_CONVERSION_INVALID
+        - INTERNAL_SERVER_ERROR
+      description: >
+        Catálogo canônico de códigos de erro estáveis da API.
+        Nota sobre `INVALID_GLB` (`400`): abrange cabeçalho glTF 2.0 inválido, buffers/accessors
+        corrompidos, coordenadas não finitas (`NaN`/`Inf`) e dimensões extraídas fora de
+        `0 <= dim_x, dim_y, dim_z <= 99999999.9999` (limite `Numeric(12, 4)` validado antes da
+        persistência em `glb_inspector/extractor.py`).
+
+    ErrorDetail:
+      type: object
+      additionalProperties: false
+      properties:
+        field:
+          type: string
+        reason:
+          type: string
+        error_type:
+          type: string
+        pecas_vinculadas_count:
+          type: integer
+          minimum: 0
+
+    ErrorResponse:
+      type: object
+      additionalProperties: false
+      required: [error_code, message, timestamp]
+      properties:
+        error_code:
+          $ref: "#/components/schemas/ErrorCode"
+        message:
+          type: string
+        details:
+          type: array
+          items:
+            $ref: "#/components/schemas/ErrorDetail"
+        timestamp:
+          type: string
+          format: date-time
+
+    ModeloCreateMultipart:
+      type: object
+      additionalProperties: false
+      required: [cod_modelo, arquivo_glb]
+      description: >
+        Campos de texto opcionais (`nome`, `descricao`, `codigo_produto_externo`) passam por
+        trimming e strings vazias ou apenas com espaços (`""`, `"   "`) são normalizadas para `null`
+        antes da validação/persistência. `unidade_medida` assume padrão `'mm'` quando omitida;
+        `dim_x/y/z` das peças capturadas são sempre persistidas em `mm`.
+      properties:
+        cod_modelo:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._-]+$"
+        unidade_medida:
+          $ref: "#/components/schemas/UnidadeMedida"
+        nome:
+          type: [string, "null"]
+          maxLength: 200
+        descricao:
+          type: [string, "null"]
+          maxLength: 2000
+        codigo_produto_externo:
+          type: [string, "null"]
+          maxLength: 100
+        arquivo_glb:
+          type: string
+          format: binary
+          description: Arquivo glTF 2.0 binário (.glb) de até 100 MB (MAX_GLB_SIZE_BYTES = 104857600); .gltf JSON não é aceito nos endpoints de upload v1
+
+    ModeloGlbUpload:
+      type: object
+      additionalProperties: false
+      required: [arquivo_glb]
+      description: >
+        Reenvio do arquivo `.glb` (até 100 MB / `MAX_GLB_SIZE_BYTES = 104857600`) com retenção
+        exclusiva da versão ativa: se o SHA-256 for distinto, o arquivo anterior substituído é
+        excluído após commit bem-sucedido preservando `glb_versao` e `glb_sha256`.
+      properties:
+        arquivo_glb:
+          type: string
+          format: binary
+          description: Nova versão do arquivo glTF 2.0 binário (.glb), máximo 100 MB (MAX_GLB_SIZE_BYTES = 104857600)
+
+    ModeloUpdateRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        Atualização parcial de metadados do modelo. Campos de texto opcionais anuláveis
+        (`nome`, `descricao`, `codigo_produto_externo`) passam por trimming (`str_strip_whitespace`)
+        e normalização `blank_to_none` (`""` ou apenas espaços são convertidos em `null` antes da
+        validação e persistência).
+      properties:
+        cod_modelo:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._-]+$"
+        nome:
+          type: [string, "null"]
+          maxLength: 200
+        descricao:
+          type: [string, "null"]
+          maxLength: 2000
+        codigo_produto_externo:
+          type: [string, "null"]
+          maxLength: 100
+        unidade_medida:
+          $ref: "#/components/schemas/UnidadeMedida"
+          description: >
+            Atualiza a unidade de exibição na interface (`mm`, `cm`, `m`) sem converter nem mutar
+            os valores canônicos armazenados em `mm` (`dim_x`, `dim_y`, `dim_z`) nem reescalar
+            vértices do `.glb`; o frontend aplica apenas conversão visual (`mm` ×1, `cm` ÷10,
+            `m` ÷1000).
+
+    ModeloResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - cod_modelo
+        - unidade_medida
+        - glb_nome_original
+        - glb_tamanho_bytes
+        - glb_sha256
+        - glb_versao
+        - glb_download_url
+        - total_pecas
+        - pecas_pendentes_revisao
+        - pecas_ausentes_no_3d
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        cod_modelo:
+          type: string
+        nome:
+          type: [string, "null"]
+        descricao:
+          type: [string, "null"]
+        codigo_produto_externo:
+          type: [string, "null"]
+        unidade_medida:
+          $ref: "#/components/schemas/UnidadeMedida"
+        glb_nome_original:
+          type: string
+        glb_tamanho_bytes:
+          type: integer
+          minimum: 1
+        glb_sha256:
+          type: string
+          minLength: 64
+          maxLength: 64
+          pattern: "^[0-9a-f]{64}$"
+        glb_versao:
+          type: integer
+          minimum: 1
+        glb_download_url:
+          type: string
+          description: Caminho relativo canônico base sem query string (`/api/v1/modelos/{id}/glb`); o cliente anexa `?v=<glb_versao>&h=<sha8>`
+          example: "/api/v1/modelos/550e8400-e29b-41d4-a716-446655440000/glb"
+        total_pecas:
+          type: integer
+          minimum: 0
+          description: Contagem total de registros em `pecas_3d` vinculados ao modelo (inclui ativas, pendente_revisao, ausente_no_3d, ignoradas e lógicas)
+        pecas_pendentes_revisao:
+          type: integer
+          minimum: 0
+        pecas_ausentes_no_3d:
+          type: integer
+          minimum: 0
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    ModeloListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/ModeloResponse"
+        total:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
+
+    ModeloComPecasResponse:
+      type: object
+      additionalProperties: false
+      required: [modelo, pecas]
+      properties:
+        modelo:
+          $ref: "#/components/schemas/ModeloResponse"
+        pecas:
+          type: array
+          items:
+            $ref: "#/components/schemas/PecaResponse"
+
+    ConciliacaoResumo:
+      type: object
+      additionalProperties: false
+      description: >
+        Resumo determinístico da conciliação não-destrutiva. Peças geométricas com
+        `status_conciliacao == "ignorada"` (tanto correspondentes no novo `.glb` quanto ausentes)
+        incrementam exclusivamente `ignoradas_preservadas` e nunca `mantidas`.
+      required:
+        - idempotente
+        - versao_anterior
+        - versao_nova
+        - glb_sha256
+        - mantidas
+        - novas_pendente_revisao
+        - ausentes_no_3d
+        - reaparecidas_pendente_revisao
+        - ignoradas_preservadas
+        - logicas_preservadas
+      properties:
+        idempotente:
+          type: boolean
+        versao_anterior:
+          type: integer
+          minimum: 1
+        versao_nova:
+          type: integer
+          minimum: 1
+        glb_sha256:
+          type: string
+          minLength: 64
+          maxLength: 64
+          pattern: "^[0-9a-f]{64}$"
+        mantidas:
+          type: integer
+          minimum: 0
+          description: Peças geométricas correspondentes no `.glb` com status `ativa` ou `pendente_revisao` (exclui `ignorada` e `ausente_no_3d`)
+        novas_pendente_revisao:
+          type: integer
+          minimum: 0
+          description: Nós geométricos inéditos inseridos com status `pendente_revisao`
+        ausentes_no_3d:
+          type: integer
+          minimum: 0
+          description: Peças geométricas não-ignoradas ausentes no novo `.glb` (marcadas/mantidas como `ausente_no_3d`)
+        reaparecidas_pendente_revisao:
+          type: integer
+          minimum: 0
+          description: Peças previamente `ausente_no_3d` que reapareceram no `.glb` e transitaram para `pendente_revisao`
+        ignoradas_preservadas:
+          type: integer
+          minimum: 0
+          description: Todas as peças geométricas com status `ignorada` preservadas (tanto correspondentes `ignorada -> ignorada` quanto ausentes `ignorada -> ignorada`)
+        logicas_preservadas:
+          type: integer
+          minimum: 0
+          description: Peças lógicas (`node_name_3d == null`) preservadas intactas
+
+    ModeloConciliacaoResponse:
+      type: object
+      additionalProperties: false
+      required: [modelo, conciliacao, pecas]
+      properties:
+        modelo:
+          $ref: "#/components/schemas/ModeloResponse"
+        conciliacao:
+          $ref: "#/components/schemas/ConciliacaoResumo"
+        pecas:
+          type: array
+          items:
+            $ref: "#/components/schemas/PecaResponse"
+
+    PecaCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [rotulo_exibicao]
+      description: >
+        Cria peça lógica (`node_name_3d: null`, padrão recomendado na UI) ou vincula um nó
+        existente no arquivo `.glb` ativo. Campos de texto opcionais anuláveis
+        (`codigo_peca_externo`, `observacoes`) passam por trimming e normalização `blank_to_none`
+        (`""` / espaços → `null` antes da validação/persistência); `node_name_3d` quando string
+        exige `minLength: 1` (rejeitando `""` / espaços com `422 VALIDATION_ERROR`). Se
+        `node_name_3d` não for nulo: (a) rejeita com `409 DUPLICATE_NODE_NAME` se já existir
+        outra peça no modelo com o mesmo `node_name_3d`; (b) valida que o nó existe no `.glb`
+        ativo do modelo (caso contrário rejeita com `400 LOGICAL_PART_CONVERSION_INVALID`).
+      properties:
+        rotulo_exibicao:
+          type: string
+          minLength: 1
+          maxLength: 200
+        node_name_3d:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 255
+          default: null
+        subconjunto_id:
+          type: [string, "null"]
+          format: uuid
+        codigo_peca_externo:
+          type: [string, "null"]
+          maxLength: 100
+        dim_x:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+          default: 0
+        dim_y:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+          default: 0
+        dim_z:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+          default: 0
+        visivel_padrao:
+          type: boolean
+          default: true
+        observacoes:
+          type: [string, "null"]
+          maxLength: 2000
+
+    PecaUpdateRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        Regras de atualização:
+        - Campos de texto opcionais anuláveis (`codigo_peca_externo`, `observacoes`) passam por
+          trimming e normalização `blank_to_none` (`""` / espaços → `null`).
+        - `dim_x`, `dim_y`, `dim_z`: valores na unidade canônica `mm`, limites `0..99999999.9999`
+          (`Numeric(12, 4)`), editáveis apenas em peças lógicas (`node_name_3d == null`, incluindo
+          conversão simultânea `ausente_no_3d -> ativa` ou `ignorada` com nó ausente no `.glb`
+          `-> ativa` mediante `node_name_3d: null`); enviar `dim_*` para peça com
+          `node_name_3d != null` é rejeitado com `400 LOGICAL_PART_CONVERSION_INVALID`.
+        - `node_name_3d`: quando string não nula exige `minLength: 1` (`422 VALIDATION_ERROR` em
+          string vazia); semanticamente somente `null` é aceito (para converter `ausente_no_3d`
+          ou `ignorada` ausente no `.glb` em peça lógica), e tentar definir string não nula retorna
+          `400 LOGICAL_PART_CONVERSION_INVALID`.
+        - `status_conciliacao`: ao salvar edição em peça atualmente em `pendente_revisao`, o status
+          é promovido automaticamente para `ativa`, salvo se `status_conciliacao: "ignorada"` for
+          explicitamente enviado. Transições permitidas: `pendente_revisao -> ativa | ignorada`,
+          `ativa -> ignorada`, `ausente_no_3d -> ignorada`, `ausente_no_3d -> ativa`
+          exclusivamente acompanhada de `node_name_3d: null`, e `ignorada -> ativa` diretamente
+          apenas quando `node_name_3d == null` (peça lógica) ou quando `node_name_3d` existe no
+          `.glb` ativo; se `node_name_3d != null` e o nó estiver ausente no `.glb` ativo,
+          `ignorada -> ativa` exige `node_name_3d: null` no mesmo `PATCH` (conversão para peça
+          lógica) ou é rejeitada com `400 INVALID_STATE_TRANSITION`.
+      properties:
+        rotulo_exibicao:
+          type: string
+          minLength: 1
+          maxLength: 200
+        node_name_3d:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 255
+          description: Definir como null converte uma peça ausente_no_3d (ou ignorada cujo nó esteja ausente no .glb ativo) em peça lógica (em conjunto com status_conciliacao = ativa)
+        subconjunto_id:
+          type: [string, "null"]
+          format: uuid
+        codigo_peca_externo:
+          type: [string, "null"]
+          maxLength: 100
+        dim_x:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        dim_y:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        dim_z:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        visivel_padrao:
+          type: boolean
+        status_conciliacao:
+          type: string
+          enum: [ativa, ignorada]
+          description: Transição manual permitida pelo operador
+        observacoes:
+          type: [string, "null"]
+          maxLength: 2000
+
+    PecaAtributosUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [acabamento_id]
+      description: >
+        Vínculo de acabamento e orientação física. O campo de texto opcional anulável
+        `observacao_visual` passa por trimming e normalização `blank_to_none` (`""` / espaços →
+        `null` antes da validação/persistência).
+      properties:
+        acabamento_id:
+          type: string
+          format: uuid
+        sentido_veio:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoVeio"
+            - type: "null"
+        angulo_veio_graus:
+          type: [number, "null"]
+          minimum: -180
+          maximum: 180
+        sentido_trama:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoTrama"
+            - type: "null"
+        observacao_visual:
+          type: [string, "null"]
+          maxLength: 255
+
+    PecaAtributosResponse:
+      type: object
+      additionalProperties: false
+      required: [id, peca_id, acabamento_id, acabamento, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        peca_id:
+          type: string
+          format: uuid
+        acabamento_id:
+          type: string
+          format: uuid
+        acabamento:
+          $ref: "#/components/schemas/AcabamentoSummary"
+        sentido_veio:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoVeio"
+            - type: "null"
+        angulo_veio_graus:
+          type: [number, "null"]
+          minimum: -180
+          maximum: 180
+        sentido_trama:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoTrama"
+            - type: "null"
+        observacao_visual:
+          type: [string, "null"]
+          maxLength: 255
+        updated_at:
+          type: string
+          format: date-time
+
+    PecaResponse:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - modelo_id
+        - rotulo_exibicao
+        - dim_x
+        - dim_y
+        - dim_z
+        - tem_material_glb
+        - usa_cor_padrao_cinza
+        - cor_padrao_hex
+        - visivel_padrao
+        - status_conciliacao
+        - ordem_exibicao
+        - created_at
+        - updated_at
+      properties:
+        id:
+          type: string
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        subconjunto_id:
+          type: [string, "null"]
+          format: uuid
+        subconjunto_nome:
+          type: [string, "null"]
+        node_name_3d:
+          type: [string, "null"]
+        node_path_3d:
+          type: [string, "null"]
+        rotulo_exibicao:
+          type: string
+        codigo_peca_externo:
+          type: [string, "null"]
+        dim_x:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        dim_y:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        dim_z:
+          type: number
+          minimum: 0
+          maximum: 99999999.9999
+        tem_material_glb:
+          type: boolean
+        usa_cor_padrao_cinza:
+          type: boolean
+          description: True quando tem_material_glb é false e não há acabamento vinculado
+        cor_padrao_hex:
+          type: string
+          const: "#9CA3AF"
+        visivel_padrao:
+          type: boolean
+        status_conciliacao:
+          $ref: "#/components/schemas/StatusConciliacao"
+        observacoes:
+          type: [string, "null"]
+        ordem_exibicao:
+          type: integer
+          minimum: 0
+        atributos:
+          oneOf:
+            - $ref: "#/components/schemas/PecaAtributosResponse"
+            - type: "null"
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    PecaListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/PecaResponse"
+        total:
+          type: integer
+          minimum: 0
+
+    PecaAtributosBatchUpsertRequest:
+      type: object
+      additionalProperties: false
+      required: [acabamento_id]
+      properties:
+        peca_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          default: []
+        subconjunto_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          default: []
+        acabamento_id:
+          type: string
+          format: uuid
+        sentido_veio:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoVeio"
+            - type: "null"
+        angulo_veio_graus:
+          type: [number, "null"]
+          minimum: -180
+          maximum: 180
+        sentido_trama:
+          oneOf:
+            - $ref: "#/components/schemas/SentidoTrama"
+            - type: "null"
+        observacao_visual:
+          type: [string, "null"]
+          maxLength: 255
+
+    PecaAtributosBatchDeleteRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        peca_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          default: []
+        subconjunto_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          default: []
+
+    PecaAtributosBatchResponse:
+      type: object
+      additionalProperties: false
+      required: [total_atualizadas, pecas]
+      properties:
+        total_atualizadas:
+          type: integer
+          minimum: 0
+        pecas:
+          type: array
+          items:
+            $ref: "#/components/schemas/PecaResponse"
+
+    SubconjuntoCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [nome]
+      properties:
+        nome:
+          type: string
+          minLength: 1
+          maxLength: 120
+        descricao:
+          type: [string, "null"]
+          maxLength: 500
+        peca_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+          default: []
+
+    SubconjuntoUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        nome:
+          type: string
+          minLength: 1
+          maxLength: 120
+        descricao:
+          type: [string, "null"]
+          maxLength: 500
+        peca_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
+    SubconjuntoResponse:
+      type: object
+      additionalProperties: false
+      required: [id, modelo_id, nome, ordem_exibicao, total_pecas, peca_ids, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        ordem_exibicao:
+          type: integer
+          minimum: 0
+        total_pecas:
+          type: integer
+          minimum: 0
+        peca_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    SubconjuntoListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/SubconjuntoResponse"
+        total:
+          type: integer
+          minimum: 0
+
+    ParametrosVisuais:
+      type: object
+      additionalProperties: false
+      properties:
+        roughness:
+          type: number
+          minimum: 0
+          maximum: 1
+        metalness:
+          type: number
+          minimum: 0
+          maximum: 1
+        grain_contrast:
+          type: number
+          minimum: 0
+          maximum: 1
+
+    AcabamentoBaseFields:
+      type: object
+      required: [codigo_acabamento, descricao, cor_hex]
+      properties:
+        codigo_acabamento:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._-]+$"
+        descricao:
+          type: string
+          minLength: 1
+          maxLength: 255
+        cor_hex:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{6}$"
+        parametros_visuais:
+          oneOf:
+            - $ref: "#/components/schemas/ParametrosVisuais"
+            - type: "null"
+
+    AcabamentoMadeiraCreate:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoBaseFields"
+        - type: object
+          required: [categoria, codigo_lamina]
+          properties:
+            categoria:
+              type: string
+              const: madeira
+            codigo_lamina:
+              type: string
+              minLength: 1
+              maxLength: 64
+
+    AcabamentoLacaCreate:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoBaseFields"
+        - type: object
+          required: [categoria, cor_codigo, brilho]
+          properties:
+            categoria:
+              type: string
+              const: laca
+            cor_codigo:
+              type: string
+              minLength: 1
+              maxLength: 64
+            brilho:
+              $ref: "#/components/schemas/BrilhoLaca"
+
+    AcabamentoPinturaCreate:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoBaseFields"
+        - type: object
+          required: [categoria, cor_codigo, textura]
+          properties:
+            categoria:
+              type: string
+              const: pintura_eletrostatica
+            cor_codigo:
+              type: string
+              minLength: 1
+              maxLength: 64
+            textura:
+              $ref: "#/components/schemas/TexturaPintura"
+
+    AcabamentoTecidoCreate:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoBaseFields"
+        - type: object
+          required: [categoria, codigo_tecido]
+          properties:
+            categoria:
+              type: string
+              const: tecido
+            codigo_tecido:
+              type: string
+              minLength: 1
+              maxLength: 64
+
+    AcabamentoCreateRequest:
+      oneOf:
+        - $ref: "#/components/schemas/AcabamentoMadeiraCreate"
+        - $ref: "#/components/schemas/AcabamentoLacaCreate"
+        - $ref: "#/components/schemas/AcabamentoPinturaCreate"
+        - $ref: "#/components/schemas/AcabamentoTecidoCreate"
+      discriminator:
+        propertyName: categoria
+        mapping:
+          madeira: "#/components/schemas/AcabamentoMadeiraCreate"
+          laca: "#/components/schemas/AcabamentoLacaCreate"
+          pintura_eletrostatica: "#/components/schemas/AcabamentoPinturaCreate"
+          tecido: "#/components/schemas/AcabamentoTecidoCreate"
+
+    AcabamentoUpdateRequest:
+      type: object
+      additionalProperties: false
+      description: >
+        Atualização parcial de acabamento (`StrictRequestSchema` com `str_strip_whitespace=True`
+        e normalização `blank_to_none` em eventuais campos de texto opcionais anuláveis).
+        `categoria` é imutável (rejeitada pelo `extra="forbid"`). `codigo_acabamento` é editável
+        (validado com `409 DUPLICATE_CODIGO_ACABAMENTO` em conflito). Os códigos específicos
+        (`codigo_lamina`, `cor_codigo`, `codigo_tecido`) exigem `minLength: 1` quando string
+        (rejeitando `""` / espaços com `422 VALIDATION_ERROR`). O serviço valida os campos enviados
+        contra a `categoria` persistida no banco: campos incompatíveis com a categoria ou tentativa
+        de anular campo obrigatório da categoria retornam `422 INVALID_CATEGORY_ATTRIBUTES`.
+      properties:
+        codigo_acabamento:
+          type: string
+          minLength: 1
+          maxLength: 64
+          pattern: "^[A-Za-z0-9._-]+$"
+        descricao:
+          type: string
+          minLength: 1
+          maxLength: 255
+        cor_hex:
+          type: string
+          pattern: "^#[0-9A-Fa-f]{6}$"
+        codigo_lamina:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 64
+        cor_codigo:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 64
+        brilho:
+          oneOf:
+            - $ref: "#/components/schemas/BrilhoLaca"
+            - type: "null"
+        textura:
+          oneOf:
+            - $ref: "#/components/schemas/TexturaPintura"
+            - type: "null"
+        codigo_tecido:
+          type: [string, "null"]
+          minLength: 1
+          maxLength: 64
+        parametros_visuais:
+          oneOf:
+            - $ref: "#/components/schemas/ParametrosVisuais"
+            - type: "null"
+
+    AcabamentoSummaryFields:
+      type: object
+      required: [id, codigo_acabamento, categoria, descricao, cor_hex]
+      properties:
+        id:
+          type: string
+          format: uuid
+        codigo_acabamento:
+          type: string
+        categoria:
+          $ref: "#/components/schemas/CategoriaAcabamento"
+        descricao:
+          type: string
+        cor_hex:
+          type: string
+        codigo_lamina:
+          type: [string, "null"]
+        cor_codigo:
+          type: [string, "null"]
+        brilho:
+          oneOf:
+            - $ref: "#/components/schemas/BrilhoLaca"
+            - type: "null"
+        textura:
+          oneOf:
+            - $ref: "#/components/schemas/TexturaPintura"
+            - type: "null"
+        codigo_tecido:
+          type: [string, "null"]
+        parametros_visuais:
+          oneOf:
+            - $ref: "#/components/schemas/ParametrosVisuais"
+            - type: "null"
+
+    AcabamentoSummary:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoSummaryFields"
+
+    AcabamentoResponse:
+      unevaluatedProperties: false
+      allOf:
+        - $ref: "#/components/schemas/AcabamentoSummaryFields"
+        - type: object
+          required: [pecas_vinculadas_count, created_at, updated_at]
+          properties:
+            pecas_vinculadas_count:
+              type: integer
+              minimum: 0
+            created_at:
+              type: string
+              format: date-time
+            updated_at:
+              type: string
+              format: date-time
+
+    AcabamentoListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AcabamentoResponse"
+        total:
+          type: integer
+          minimum: 0
+        limit:
+          type: integer
+          minimum: 1
+        offset:
+          type: integer
+          minimum: 0
