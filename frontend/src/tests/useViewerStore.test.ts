@@ -157,4 +157,52 @@ describe("useViewerStore", () => {
       visibleCount: 2,
     });
   });
+
+  it("manages exploded view session state, clamping, memory toggle, and model-switch reset", () => {
+    const store = useViewerStore.getState();
+    expect(store.explodeFactor).toBe(0);
+    expect(store.explodeMode).toBe("radial");
+    expect(store.showExplodeGuides).toBe(true);
+
+    // Quick toggle jumps to default 0.6 and back to 0
+    store.toggleExplode();
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.6);
+
+    store.setExplodeFactor(1.4);
+    expect(useViewerStore.getState().explodeFactor).toBe(1);
+    store.setExplodeFactor(-0.3);
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+    store.setExplodeFactor(Number.NaN);
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+
+    // Remembers last non-zero factor across toggleExplode
+    store.setExplodeFactor(0.45);
+    store.toggleExplode();
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+    store.toggleExplode();
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.45);
+
+    store.setExplodeMode("vertical");
+    store.toggleExplodeGuides();
+    expect(useViewerStore.getState().explodeMode).toBe("vertical");
+    expect(useViewerStore.getState().showExplodeGuides).toBe(false);
+
+    // showAllPecas affects visibility only and does NOT reset explodeFactor
+    store.showAllPecas();
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.45);
+
+    // Same model reload preserves explode state; switching model resets it
+    useViewerStore.getState().initFromModelo(makeModelo({ id: "modelo-1" }), []);
+    store.setExplodeFactor(0.45);
+    useViewerStore.getState().initFromModelo(makeModelo({ id: "modelo-1" }), []);
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.45);
+
+    useViewerStore.getState().initFromModelo(makeModelo({ id: "modelo-2" }), []);
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+    expect(useViewerStore.getState().explodeMode).toBe("radial");
+
+    store.setExplodeFactor(0.8);
+    store.resetExplode();
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+  });
 });

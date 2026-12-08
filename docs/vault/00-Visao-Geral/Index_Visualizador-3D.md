@@ -13,7 +13,7 @@ Mapa de conteúdo central do projeto **Visualizador-3D**.
 ## Arquitetura Padrão (3 Pastas na Raiz)
 
 - `./backend/` — API modular FastAPI (`./backend/main.py`, `./backend/app/core/`, `./backend/app/db/`, `./backend/app/storage/`, `./backend/app/modules/{health,glb_inspector,usdz_inspector,modelos,acabamentos,pecas}`), contratos Pydantic v2, SQLAlchemy 2.0 + Alembic (`./backend/alembic/versions/0001_initial_schema.py`, `./backend/alembic/versions/0002_subconjuntos_3d.py`, `./backend/alembic/versions/0003_usdz_material_uv.py`) em SQLite WAL portável para PostgreSQL 15+ (`./backend/scripts/migrate_sqlite_to_postgres.py`), subconjuntos de peças (`subconjuntos_3d`), aplicação/remoção de acabamentos em lote, extração de materiais PBR `.usdz` via `usd-core` + `Pillow` com escala/rotação UV por peça, storage atômico ativo-único (`glb_store.py` e `material_store.py`) e inspeção/conciliação `.glb` via `pygltflib` + `trimesh`. Suíte validada em `./backend/tests/` (`unit/`, `integration/`, `contract/`).
-- `./frontend/` — Interface web Vite + React 18 + TypeScript + Tailwind CSS (Lider Design), TanStack Query (`./frontend/src/api/`), Zustand (`./frontend/src/store/useViewerStore.ts`), renderizador 3D `@react-three/fiber` + `@react-three/drei` com `/draco/` offline (`./frontend/public/draco/`), IBL studio local e módulos Three.js (`./frontend/src/three/`) com suporte a materiais PBR `.usdz` e edição ao vivo de escala/rotação/projeção planar UV, telas `ViewerPage` (`/`), `ModelsPartsPage` (`/modelos`) e `FinishesPage` (`/acabamentos`), modais `BatchFinishModal` e `SubconjuntoModal`, além da suíte Vitest (`./frontend/src/tests/`).
+- `./frontend/` — Interface web Vite + React 18 + TypeScript + Tailwind CSS (Lider Design), TanStack Query (`./frontend/src/api/`), Zustand (`./frontend/src/store/useViewerStore.ts`), renderizador 3D `@react-three/fiber` + `@react-three/drei` com `/draco/` offline (`./frontend/public/draco/`), IBL studio local e módulos Three.js (`./frontend/src/three/`, incluindo motor de vista explodida `explodeEngine.ts`) com suporte a materiais PBR `.usdz` e edição ao vivo de escala/rotação/projeção planar UV, telas `ViewerPage` (`/`), `ModelsPartsPage` (`/modelos`) e `FinishesPage` (`/acabamentos`), modais `BatchFinishModal` e `SubconjuntoModal`, painel flutuante `ExplodeControlPanel`, além da suíte Vitest (`./frontend/src/tests/`).
 - `./docs/` — Documentação técnica, vault Obsidian (`./docs/vault/`), referências (`./docs/referencias/`) e diário de bordo.
 
 ## Governança e Especificações (`001-visualizador-modelos-3d`)
@@ -38,8 +38,13 @@ Mapa de conteúdo central do projeto **Visualizador-3D**.
   - Tela 2 (`Modelos & Peças`): `e5c2dc8c2a7c491f896dcad95917849a` → `./frontend/src/pages/ModelsPartsPage.tsx`
   - Tela 3 (`Catálogo de Acabamentos`): `16fe45cc458b4af89db48aa4a1bfd280` → `./frontend/src/pages/FinishesPage.tsx`
 
+## Estudos e Evoluções Arquiteturais
+
+- [[Viabilidade_Arquitetura_Configurador_Parametrico]] (`./docs/vault/00-Visao-Geral/Viabilidade_Arquitetura_Configurador_Parametrico.md`) — Estudo de viabilidade técnica, pontos críticos e arquitetura alvo v1 (em `revisao_equipe`) para evolução opt-in do Visualizador-3D para configurador paramétrico (`PANEL` + `STRETCH` + `STATIC`), ingestão via RhinoPython no Rhinoceros 8, Lista de Corte JSON/CSV e Prancha Técnica 2D PDF/SVG.
+
 ## Diário de Bordo
 
 - [[LOGBOOK_INDEX]]
 - [[2026-11-26]]
 - [[2026-11-27]]
+- [[2026-11-30]]

@@ -25,6 +25,7 @@ vi.mock("@react-three/fiber", async () => {
       size: { width: 1000, height: 700 },
       invalidate: vi.fn(),
     }),
+    useFrame: vi.fn(),
   };
 });
 
@@ -431,5 +432,49 @@ describe("Batch Finish Application & Subconjuntos Flows", () => {
 
     await user.click(screen.getByRole("button", { name: /^Tampo Lâmina 1/i }));
     expect(screen.getByText("Tampo (3 peças)")).toBeInTheDocument();
+  });
+
+  it("enables Subconjuntos explode mode in ViewerPage when model has multiple distinct groups", async () => {
+    const user = userEvent.setup();
+    const modelo = makeModelo();
+    const pecas: PecaResponse[] = [
+      makePeca("p-1", {
+        rotulo_exibicao: "Tampo Lâmina 1",
+        subconjunto_id: "sub-1",
+        subconjunto_nome: "Tampo",
+        status_conciliacao: "ativa",
+      }),
+      makePeca("p-2", {
+        rotulo_exibicao: "Base Metálica",
+        subconjunto_id: "sub-2",
+        subconjunto_nome: "Base",
+        status_conciliacao: "ativa",
+      }),
+    ];
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = typeof input === "string" ? input : input.toString();
+      if (url.includes("/api/v1/modelos/mod-1")) {
+        return jsonResponse({ modelo, pecas });
+      }
+      if (url.includes("/api/v1/modelos")) {
+        return jsonResponse({ items: [modelo], total: 1, limit: 100, offset: 0 });
+      }
+      return jsonResponse({}, 404);
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    renderWithProviders(<ViewerPage />, ["/?modeloId=mod-1"]);
+
+    await screen.findByText("Tampo Lâmina 1");
+    await user.click(screen.getByRole("button", { name: /^Explodir$/i }));
+
+    const panel = screen.getByTestId("explode-control-panel");
+    const subconjuntosBtn = within(panel).getByRole("button", {
+      name: "Subconjuntos",
+    });
+    expect(subconjuntosBtn).toBeEnabled();
+    await user.click(subconjuntosBtn);
+    expect(useViewerStore.getState().explodeMode).toBe("subconjunto");
   });
 });

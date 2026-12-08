@@ -1,13 +1,23 @@
-import { useEffect, useMemo } from "react";
-import { useThree, type ThreeEvent } from "@react-three/fiber";
+import { useCallback, useEffect, useMemo, useRef, type MutableRefObject } from "react";
+import { useFrame, useThree, type ThreeEvent } from "@react-three/fiber";
 import { useGLTF } from "@react-three/drei";
 import * as THREE from "three";
 import type { PecaResponse } from "../api/types";
 import {
   computeModelSceneBounds,
-  computeVisibleBounds,
+  computeVisibleBoundsFromRestBoxes,
   type ModelSceneBounds,
 } from "./boundsCalculator";
+import {
+  applyExplodeToScene,
+  captureRestSnapshot,
+  computeExplodedSceneBounds,
+  computeExplodePlan,
+  fillExplodeGuidePositions,
+  restoreRestPositions,
+  type EffectiveExplodeResult,
+  type ExplodePlan,
+} from "./explodeEngine";
 import { computeGrainOrientation } from "./grainOrientation";
 import { defaultMaterialResolver } from "./materialResolver";
 import { matchSceneMeshes } from "./meshMatcher";
@@ -21,10 +31,12 @@ export interface ModelMeshNodeProps {
   glbUrl: string;
   pecas: PecaResponse[];
   onModelBoundsChange?: (bounds: ModelSceneBounds | null) => void;
+  activeSceneBoundsRef?: MutableRefObject<(() => ModelSceneBounds | null) | null>;
 }
 
 interface HighlightBoxItem {
   key: string;
+  nodeName: string;
   center: [number, number, number];
   size: [number, number, number];
 }
@@ -72,6 +84,7 @@ export function ModelMeshNode({
   glbUrl,
   pecas,
   onModelBoundsChange,
+  activeSceneBoundsRef,
 }: ModelMeshNodeProps) {
   const gltf = useGLTF(glbUrl, "/draco/");
 
@@ -82,10 +95,26 @@ export function ModelMeshNode({
   const showIgnored = useViewerStore((s) => s.showIgnored);
   const showAxisIndicator = useViewerStore((s) => s.showAxisIndicator);
   const uvPreviewOverrides = useViewerStore((s) => s.uvPreviewOverrides);
+  const explodeFactor = useViewerStore((s) => s.explodeFactor);
+  const explodeMode = useViewerStore((s) => s.explodeMode);
+  const showExplodeGuides = useViewerStore((s) => s.showExplodeGuides);
   const selectPeca = useViewerStore((s) => s.selectPeca);
   const hoverPeca = useViewerStore((s) => s.hoverPeca);
   const setVisibleBounds = useViewerStore((s) => s.setVisibleBounds);
   const invalidate = useThree((s) => s.invalidate);
+
+  const animatedFactorRef = useRef(0);
+  const lastAppliedRef = useRef<{ factor: number; plan: ExplodePlan | null }>({
+    factor: -1,
+    plan: null,
+  });
+  const latestOffsetsRef = useRef<EffectiveExplodeResult>({
+    liftY: 0,
+    offsetsByNode: new Map(),
+  });
+  const highlightGroupRefs = useRef<Map<string, THREE.Group>>(new Map());
+  const grainGroupRef = useRef<THREE.Group | null>(null);
+  const guideLineSegmentsRef = useRef<THREE.LineSegments | null>(null);
 
   const pecasByNodeName = useMemo(() => {
     const map = new Map<string, PecaResponse>();
@@ -126,6 +155,22 @@ export function ModelMeshNode({
     return matchSceneMeshes(gltf);
   }, [gltf]);
 
+  const restSnapshot = useMemo(
+    () => captureRestSnapshot(gltf.scene, matchedScene),
+    [gltf, matchedScene],
+  );
+
+  useEffect(() => {
+    return () => {
+      restoreRestPositions(gltf.scene, matchedScene.meshToNodeName);
+    };
+  }, [gltf, matchedScene]);
+
+  const explodePlan = useMemo(
+    () => computeExplodePlan(restSnapshot, pecas, explodeMode),
+    [restSnapshot, pecas, explodeMode],
+  );
+
   useEffect(() => {
     const modelBounds = computeModelSceneBounds(
       gltf.scene,
@@ -133,6 +178,17 @@ export function ModelMeshNode({
     );
     onModelBoundsChange?.(modelBounds);
   }, [gltf, matchedScene, onModelBoundsChange]);
+
+  useEffect(() => {
+    if (!activeSceneBoundsRef) {
+      return;
+    }
+    activeSceneBoundsRef.current = () =>
+      computeExplodedSceneBounds(explodePlan, animatedFactorRef.current);
+    return () => {
+      activeSceneBoundsRef.current = null;
+    };
+  }, [activeSceneBoundsRef, explodePlan]);
 
   useEffect(() => {
     defaultMaterialResolver.applyMaterialsToScene(
@@ -164,15 +220,14 @@ export function ModelMeshNode({
       }
     }
 
-    const bounds = computeVisibleBounds(
-      gltf.scene,
-      matchedScene.meshToNodeName,
+    const bounds = computeVisibleBoundsFromRestBoxes(
+      restSnapshot.restBoxByNodeName,
       pecasByNodeName,
       visibilityState,
     );
     setVisibleBounds(bounds);
   }, [
-    gltf,
+    restSnapshot,
     matchedScene,
     pecasByNodeName,
     showIgnored,
@@ -204,7 +259,6 @@ export function ModelMeshNode({
       return [];
     }
 
-    gltf.scene.updateMatrixWorld(true);
     const items: HighlightBoxItem[] = [];
 
     for (const target of targets) {
@@ -215,32 +269,21 @@ export function ModelMeshNode({
       if (!isPecaVisivelNaCena(peca, visibilityState)) {
         continue;
       }
-      const meshes = matchedScene.nodeNameToMeshes.get(peca.node_name_3d);
-      if (!meshes || meshes.length === 0) {
-        continue;
-      }
-
-      const unionBox = new THREE.Box3();
-      const meshBox = new THREE.Box3();
-      for (const mesh of meshes) {
-        meshBox.setFromObject(mesh);
-        if (!meshBox.isEmpty()) {
-          unionBox.union(meshBox);
-        }
-      }
-      if (unionBox.isEmpty()) {
+      const restBox = restSnapshot.restBoxByNodeName.get(peca.node_name_3d);
+      if (!restBox || restBox.isEmpty()) {
         continue;
       }
 
       const center = new THREE.Vector3();
       const size = new THREE.Vector3();
-      unionBox.getCenter(center);
-      unionBox.getSize(size);
+      restBox.getCenter(center);
+      restBox.getSize(size);
       const maxPartDim = Math.max(size.x, size.y, size.z, 1e-4);
       const pad = maxPartDim * 0.008;
 
       items.push({
         key: `${target.prefix}-${peca.id}`,
+        nodeName: peca.node_name_3d,
         center: [center.x, center.y, center.z],
         size: [
           Math.max(size.x + pad, 0.001),
@@ -252,8 +295,7 @@ export function ModelMeshNode({
 
     return items;
   }, [
-    gltf,
-    matchedScene,
+    restSnapshot,
     pecas,
     selectedPecaId,
     hoveredPecaId,
@@ -278,6 +320,10 @@ export function ModelMeshNode({
     if (!primaryMesh.geometry) {
       return null;
     }
+    const restBox = restSnapshot.restBoxByNodeName.get(peca.node_name_3d);
+    if (!restBox || restBox.isEmpty()) {
+      return null;
+    }
 
     const orientation = computeGrainOrientation(primaryMesh.geometry, {
       sentido_veio: peca.atributos?.sentido_veio ?? null,
@@ -285,16 +331,12 @@ export function ModelMeshNode({
       sentido_trama: peca.atributos?.sentido_trama ?? null,
     });
 
-    gltf.scene.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(primaryMesh);
-    if (box.isEmpty()) {
-      return null;
-    }
     const center = new THREE.Vector3();
     const size = new THREE.Vector3();
-    box.getCenter(center);
-    box.getSize(size);
+    restBox.getCenter(center);
+    restBox.getSize(size);
 
+    gltf.scene.updateMatrixWorld(true);
     const worldQuat = new THREE.Quaternion();
     primaryMesh.getWorldQuaternion(worldQuat);
     const dir = orientation.targetAxisVector.clone().applyQuaternion(worldQuat).normalize();
@@ -305,12 +347,13 @@ export function ModelMeshNode({
     const start = center.clone().addScaledVector(dir, -length);
 
     return {
+      nodeName: peca.node_name_3d,
       start: [start.x, start.y, start.z] as [number, number, number],
       end: [end.x, end.y, end.z] as [number, number, number],
       center: [center.x, center.y, center.z] as [number, number, number],
       headRadius,
     };
-  }, [showAxisIndicator, selectedPecaId, pecas, matchedScene, gltf]);
+  }, [showAxisIndicator, selectedPecaId, pecas, matchedScene, restSnapshot, gltf]);
 
   const resolvePecaFromEvent = (
     event: ThreeEvent<MouseEvent | PointerEvent>,
@@ -389,6 +432,136 @@ export function ModelMeshNode({
     };
   }, [grainLineObject]);
 
+  const guideLineObject = useMemo(() => {
+    const geo = new THREE.BufferGeometry();
+    const mat = new THREE.LineDashedMaterial({
+      color: "#78716C",
+      dashSize: Math.max(explodePlan.assemblyMaxDim * 0.025, 0.005),
+      gapSize: Math.max(explodePlan.assemblyMaxDim * 0.015, 0.003),
+      transparent: true,
+      opacity: 0.72,
+    });
+    const segments = new THREE.LineSegments(geo, mat);
+    segments.visible = false;
+    segments.frustumCulled = false;
+    segments.userData.isHelper = true;
+    segments.raycast = () => null;
+    return segments;
+  }, [explodePlan.assemblyMaxDim]);
+
+  useEffect(() => {
+    guideLineSegmentsRef.current = guideLineObject;
+    return () => {
+      if (guideLineSegmentsRef.current === guideLineObject) {
+        guideLineSegmentsRef.current = null;
+      }
+      guideLineObject.geometry.dispose();
+      (guideLineObject.material as THREE.Material).dispose();
+    };
+  }, [guideLineObject]);
+
+  const syncHelpersAndGuides = useCallback(
+    (effective: EffectiveExplodeResult, currentFactor: number) => {
+      for (const item of highlightItems) {
+        const group = highlightGroupRefs.current.get(item.key);
+        if (group) {
+          const offset = effective.offsetsByNode.get(item.nodeName);
+          if (offset) {
+            group.position.copy(offset);
+          } else {
+            group.position.set(0, 0, 0);
+          }
+        }
+      }
+
+      if (grainGroupRef.current && grainHelperVector) {
+        const offset = effective.offsetsByNode.get(grainHelperVector.nodeName);
+        if (offset) {
+          grainGroupRef.current.position.copy(offset);
+        } else {
+          grainGroupRef.current.position.set(0, 0, 0);
+        }
+      }
+
+      const guideSegments = guideLineSegmentsRef.current;
+      if (guideSegments) {
+        if (showExplodeGuides && currentFactor > 1e-4) {
+          const positions = fillExplodeGuidePositions(
+            explodePlan,
+            effective,
+            pecasByNodeName,
+            { showIgnored, isolatedPecaId, hiddenPecaIds },
+          );
+          if (positions.length > 0) {
+            guideSegments.geometry.setAttribute(
+              "position",
+              new THREE.BufferAttribute(positions, 3),
+            );
+            guideSegments.geometry.computeBoundingSphere();
+            guideSegments.computeLineDistances();
+            guideSegments.visible = true;
+          } else {
+            guideSegments.visible = false;
+          }
+        } else {
+          guideSegments.visible = false;
+        }
+      }
+    },
+    [
+      highlightItems,
+      grainHelperVector,
+      showExplodeGuides,
+      explodePlan,
+      pecasByNodeName,
+      showIgnored,
+      isolatedPecaId,
+      hiddenPecaIds,
+    ],
+  );
+
+  useEffect(() => {
+    syncHelpersAndGuides(latestOffsetsRef.current, animatedFactorRef.current);
+    invalidate();
+  }, [syncHelpersAndGuides, invalidate]);
+
+  useFrame((_, delta) => {
+    const prefersReducedMotion =
+      typeof window !== "undefined" &&
+      typeof window.matchMedia === "function" &&
+      window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+    const target = explodeFactor;
+    let nextFactor = prefersReducedMotion
+      ? target
+      : THREE.MathUtils.damp(
+          animatedFactorRef.current,
+          target,
+          10,
+          Math.min(delta, 0.05),
+        );
+
+    if (Math.abs(nextFactor - target) < 0.0005) {
+      nextFactor = target;
+    }
+
+    if (
+      nextFactor !== lastAppliedRef.current.factor ||
+      explodePlan !== lastAppliedRef.current.plan
+    ) {
+      animatedFactorRef.current = nextFactor;
+      const effective = applyExplodeToScene(
+        gltf.scene,
+        explodePlan,
+        nextFactor,
+      );
+      latestOffsetsRef.current = effective;
+      lastAppliedRef.current = { factor: nextFactor, plan: explodePlan };
+      syncHelpersAndGuides(effective, nextFactor);
+      invalidate();
+    }
+  });
+
   return (
     <group>
       <primitive
@@ -398,17 +571,49 @@ export function ModelMeshNode({
         onPointerOut={handlePointerOut}
       />
 
+      <primitive object={guideLineObject} />
+
       {highlightItems.map((item) => (
-        <HighlightBoxEdges
+        <group
           key={item.key}
-          center={item.center}
-          size={item.size}
-          isSelected={item.key.startsWith("sel-")}
-        />
+          ref={(el) => {
+            if (el) {
+              highlightGroupRefs.current.set(item.key, el);
+              const offset = latestOffsetsRef.current.offsetsByNode.get(
+                item.nodeName,
+              );
+              if (offset) {
+                el.position.copy(offset);
+              }
+            } else {
+              highlightGroupRefs.current.delete(item.key);
+            }
+          }}
+          userData={{ isHelper: true }}
+        >
+          <HighlightBoxEdges
+            center={item.center}
+            size={item.size}
+            isSelected={item.key.startsWith("sel-")}
+          />
+        </group>
       ))}
 
       {grainHelperVector && grainLineObject && (
-        <group userData={{ isHelper: true }}>
+        <group
+          ref={(el) => {
+            grainGroupRef.current = el;
+            if (el) {
+              const offset = latestOffsetsRef.current.offsetsByNode.get(
+                grainHelperVector.nodeName,
+              );
+              if (offset) {
+                el.position.copy(offset);
+              }
+            }
+          }}
+          userData={{ isHelper: true }}
+        >
           <primitive object={grainLineObject} />
           <mesh position={grainHelperVector.end} userData={{ isHelper: true }}>
             <sphereGeometry args={[grainHelperVector.headRadius, 12, 12]} />

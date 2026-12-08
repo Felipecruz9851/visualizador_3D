@@ -200,6 +200,95 @@ export function computeVisibleBounds(
 }
 
 /**
+ * Computes real-time visible dimensions exclusively from captured rest-state `Box3` bounds,
+ * keeping `L × A × P` immune to temporary exploded-view displacements.
+ */
+export function computeVisibleBoundsFromRestBoxes(
+  restBoxByNodeName: ReadonlyMap<string, THREE.Box3>,
+  pecasByNodeName: PecaLookup,
+  state: Pick<ViewerState, "showIgnored" | "isolatedPecaId" | "hiddenPecaIds">,
+  sceneUnitToMm: number = GLTF_METERS_TO_MM,
+): VisibleBounds | null {
+  const unionBox = new THREE.Box3();
+  const visiblePartIds = new Set<string>();
+
+  for (const [nodeName, box] of restBoxByNodeName.entries()) {
+    const peca = getPecaByNodeName(pecasByNodeName, nodeName);
+    if (!peca || peca.node_name_3d === null) {
+      continue;
+    }
+    if (!isPecaVisivelNaCena(peca, state)) {
+      continue;
+    }
+    if (box.isEmpty() || !isFiniteBox(box)) {
+      continue;
+    }
+    unionBox.union(box);
+    visiblePartIds.add(peca.id);
+  }
+
+  if (visiblePartIds.size === 0 || unionBox.isEmpty()) {
+    return null;
+  }
+
+  const size = new THREE.Vector3();
+  unionBox.getSize(size);
+
+  if (
+    !Number.isFinite(size.x) ||
+    !Number.isFinite(size.y) ||
+    !Number.isFinite(size.z)
+  ) {
+    return null;
+  }
+
+  const roundMm = (val: number) => Math.round(Math.max(0, val) * 10_000) / 10_000;
+
+  return {
+    width: roundMm(size.x * sceneUnitToMm),
+    height: roundMm(size.y * sceneUnitToMm),
+    depth: roundMm(size.z * sceneUnitToMm),
+    visibleCount: visiblePartIds.size,
+  };
+}
+
+/**
+ * Builds unit-adaptive camera and grid metrics from a precomputed scene `Box3`.
+ */
+export function buildModelSceneBoundsFromBox(
+  unionBox: THREE.Box3,
+  meshCount: number,
+): ModelSceneBounds | null {
+  if (meshCount === 0 || unionBox.isEmpty() || !isFiniteBox(unionBox)) {
+    return null;
+  }
+
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  unionBox.getCenter(center);
+  unionBox.getSize(size);
+
+  const maxDim = Math.max(size.x, size.y, size.z, 1e-3);
+  const step = 10 ** Math.floor(Math.log10(maxDim));
+  const gridSize = Math.max(step, Math.ceil((maxDim * 2.4) / step) * step);
+
+  return {
+    box: unionBox,
+    center,
+    size,
+    minY: unionBox.min.y,
+    maxDim,
+    cameraDistance: maxDim * 1.85,
+    near: Math.max(0.001, maxDim * 0.002),
+    far: Math.max(100, maxDim * 100),
+    minDistance: Math.max(0.05, maxDim * 0.15),
+    maxDistance: Math.max(10, maxDim * 12),
+    gridSize,
+    meshCount,
+  };
+}
+
+/**
  * Computes full-model `THREE.Box3` metrics for unit-adaptive camera framing and grid scaling.
  */
 export function computeModelSceneBounds(
@@ -234,31 +323,5 @@ export function computeModelSceneBounds(
     meshCount += 1;
   });
 
-  if (meshCount === 0 || unionBox.isEmpty() || !isFiniteBox(unionBox)) {
-    return null;
-  }
-
-  const center = new THREE.Vector3();
-  const size = new THREE.Vector3();
-  unionBox.getCenter(center);
-  unionBox.getSize(size);
-
-  const maxDim = Math.max(size.x, size.y, size.z, 1e-3);
-  const step = 10 ** Math.floor(Math.log10(maxDim));
-  const gridSize = Math.max(step, Math.ceil((maxDim * 2.4) / step) * step);
-
-  return {
-    box: unionBox,
-    center,
-    size,
-    minY: unionBox.min.y,
-    maxDim,
-    cameraDistance: maxDim * 1.85,
-    near: Math.max(0.001, maxDim * 0.002),
-    far: Math.max(100, maxDim * 100),
-    minDistance: Math.max(0.05, maxDim * 0.15),
-    maxDistance: Math.max(10, maxDim * 12),
-    gridSize,
-    meshCount,
-  };
+  return buildModelSceneBoundsFromBox(unionBox, meshCount);
 }

@@ -14,6 +14,7 @@ import { Canvas, useThree } from "@react-three/fiber";
 import { Environment, Lightformer, OrbitControls } from "@react-three/drei";
 import {
   Compass,
+  Expand,
   Eye,
   EyeOff,
   Focus,
@@ -30,7 +31,9 @@ import { Link } from "react-router-dom";
 import * as THREE from "three";
 import { buildGlbUrl } from "../api/client";
 import type { ModeloResponse, PecaResponse } from "../api/types";
+import { ExplodeControlPanel } from "../components/viewer/ExplodeControlPanel";
 import { formatDimension, type ModelSceneBounds } from "./boundsCalculator";
+import { hasExplodableSubconjuntos } from "./explodeEngine";
 import { ModelMeshNode } from "./ModelMeshNode";
 import { useViewerStore } from "../store/useViewerStore";
 
@@ -100,6 +103,7 @@ type OrbitControlsHandle = ComponentRef<typeof OrbitControls>;
 
 interface CameraRigProps {
   modelBounds: ModelSceneBounds | null;
+  activeSceneBoundsRef: React.MutableRefObject<(() => ModelSceneBounds | null) | null>;
   cameraResetNonce: number;
   interactionMode: "orbit" | "pan";
   zoomActionRef: React.MutableRefObject<((factor: number) => void) | null>;
@@ -107,6 +111,7 @@ interface CameraRigProps {
 
 function CameraRig({
   modelBounds,
+  activeSceneBoundsRef,
   cameraResetNonce,
   interactionMode,
   zoomActionRef,
@@ -114,39 +119,54 @@ function CameraRig({
   const { camera, size } = useThree();
   const controlsRef = useRef<OrbitControlsHandle | null>(null);
   const lastFramedKeyRef = useRef<string | null>(null);
+  const lastResetNonceRef = useRef<number>(cameraResetNonce);
 
   useEffect(() => {
     if (!modelBounds || !controlsRef.current) {
       return;
     }
-    const frameKey = `${modelBounds.center.x.toFixed(3)}:${modelBounds.center.y.toFixed(3)}:${modelBounds.center.z.toFixed(3)}:${modelBounds.maxDim.toFixed(3)}:${cameraResetNonce}`;
+    const nonceChanged = lastResetNonceRef.current !== cameraResetNonce;
+    lastResetNonceRef.current = cameraResetNonce;
+
+    const targetBounds = nonceChanged
+      ? (activeSceneBoundsRef.current?.() ?? modelBounds)
+      : modelBounds;
+
+    const frameKey = `${targetBounds.center.x.toFixed(3)}:${targetBounds.center.y.toFixed(3)}:${targetBounds.center.z.toFixed(3)}:${targetBounds.maxDim.toFixed(3)}:${cameraResetNonce}`;
     if (lastFramedKeyRef.current === frameKey) {
       return;
     }
     lastFramedKeyRef.current = frameKey;
 
     const { center, size: boundsSize, near, far, minDistance, maxDistance } =
-      modelBounds;
+      targetBounds;
     const persp = camera as THREE.PerspectiveCamera;
     const aspect = size.height > 0 ? size.width / size.height : 1.5;
     const vFov = THREE.MathUtils.degToRad(persp.fov || 38);
     const hFov = 2 * Math.atan(Math.tan(vFov / 2) * aspect);
-    const radius = Math.max(boundsSize.length() * 0.5, modelBounds.maxDim * 0.5);
+    const radius = Math.max(boundsSize.length() * 0.5, targetBounds.maxDim * 0.5);
     const halfMinFov = Math.max(Math.min(vFov, hFov) * 0.5, 0.1);
     const fitDistance = (radius / Math.sin(halfMinFov)) * 1.15;
     const dir = new THREE.Vector3(0.72, 0.42, 0.72).normalize();
 
     persp.near = near;
-    persp.far = far;
+    persp.far = Math.max(far, modelBounds.far * 2);
     persp.position.copy(center).addScaledVector(dir, fitDistance);
     persp.updateProjectionMatrix();
 
     const controls = controlsRef.current;
     controls.target.copy(center);
     controls.minDistance = minDistance;
-    controls.maxDistance = maxDistance;
+    controls.maxDistance = Math.max(maxDistance, modelBounds.maxDistance * 2);
     controls.update();
-  }, [camera, size.width, size.height, modelBounds, cameraResetNonce]);
+  }, [
+    camera,
+    size.width,
+    size.height,
+    modelBounds,
+    activeSceneBoundsRef,
+    cameraResetNonce,
+  ]);
 
   useEffect(() => {
     zoomActionRef.current = (factor: number) => {
@@ -196,7 +216,11 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
   const [interactionMode, setInteractionMode] = useState<"orbit" | "pan">(
     "orbit",
   );
+  const [explodePanelOpen, setExplodePanelOpen] = useState(false);
   const zoomActionRef = useRef<((factor: number) => void) | null>(null);
+  const activeSceneBoundsRef = useRef<(() => ModelSceneBounds | null) | null>(
+    null,
+  );
 
   const selectedPecaId = useViewerStore((s) => s.selectedPecaId);
   const hiddenPecaIds = useViewerStore((s) => s.hiddenPecaIds);
@@ -208,6 +232,7 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
   const showAxisIndicator = useViewerStore((s) => s.showAxisIndicator);
   const cameraResetNonce = useViewerStore((s) => s.cameraResetNonce);
   const visibleBounds = useViewerStore((s) => s.visibleBounds);
+  const explodeFactor = useViewerStore((s) => s.explodeFactor);
 
   const hidePeca = useViewerStore((s) => s.hidePeca);
   const isolatePeca = useViewerStore((s) => s.isolatePeca);
@@ -216,6 +241,17 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
   const toggleFloorShadow = useViewerStore((s) => s.toggleFloorShadow);
   const toggleAxisIndicator = useViewerStore((s) => s.toggleAxisIndicator);
   const triggerCameraReset = useViewerStore((s) => s.triggerCameraReset);
+  const toggleExplode = useViewerStore((s) => s.toggleExplode);
+  const resetExplode = useViewerStore((s) => s.resetExplode);
+
+  useEffect(() => {
+    setExplodePanelOpen(false);
+  }, [modelo?.id]);
+
+  const canUseSubconjuntoMode = useMemo(
+    () => hasExplodableSubconjuntos(pecas),
+    [pecas],
+  );
 
   const glbUrl = useMemo(() => {
     if (!modelo) {
@@ -269,7 +305,18 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
   const lightCenterX = modelBounds?.center.x ?? 0;
   const lightCenterY = modelBounds?.center.y ?? 0;
   const lightCenterZ = modelBounds?.center.z ?? 0;
-  const shadowExtent = lightScale * 1.35;
+  const shadowExtent = lightScale * (1.35 + explodeFactor * 1.25);
+  const explodePercent = Math.round(explodeFactor * 100);
+  const isExploded = explodeFactor > 0.001;
+
+  const handleExplodeTrigger = () => {
+    if (!explodePanelOpen && !isExploded) {
+      setExplodePanelOpen(true);
+      toggleExplode();
+      return;
+    }
+    setExplodePanelOpen((prev) => !prev);
+  };
 
   return (
     <section
@@ -277,7 +324,7 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
       className="relative flex flex-col min-h-[55dvh] lg:min-h-0 h-full bg-studio overflow-clip"
     >
       {/* Top Floating Pill — Visible Bounds + Visual Helper Toggles */}
-      <div className="pointer-events-none absolute top-4 inset-x-4 z-10 flex flex-wrap items-center justify-between gap-2">
+      <div className="pointer-events-none absolute top-4 inset-x-4 z-10 flex flex-wrap items-start justify-between gap-2">
         <div
           data-testid="visible-bounds-pill"
           className="pointer-events-auto flex flex-wrap items-center gap-3 px-4 py-2 rounded bg-surface-card border border-outline-subtle shadow-[0_1px_2px_rgba(0,0,0,0.05),0_4px_8px_rgba(0,0,0,0.05)]"
@@ -298,6 +345,15 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
               <span className="text-xs text-ink-subtle border-l border-outline-subtle pl-3 tabular-nums">
                 {visibleBounds.visibleCount} de {eligibleGeometricCount} visíveis
               </span>
+              {isExploded && (
+                <span
+                  data-testid="explode-active-badge"
+                  title="Dimensões exibidas referem-se à montagem fechada real"
+                  className="px-2 py-0.5 rounded-xs border border-outline-strong bg-brand-off-white font-mono text-[11px] font-medium text-brand-off-black tabular-nums"
+                >
+                  Explodida · {explodePercent}%
+                </span>
+              )}
             </>
           ) : (
             <span
@@ -309,47 +365,76 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
           )}
         </div>
 
-        {/* Optional Visual Helper Toggles (never affect THREE.Box3) */}
-        <div className="pointer-events-auto flex items-center gap-1.5 p-1 rounded bg-surface-card border border-outline-subtle shadow-[0_1px_2px_rgba(0,0,0,0.05),0_4px_8px_rgba(0,0,0,0.05)]">
-          <button
-            type="button"
-            onClick={toggleGrid}
-            aria-pressed={showGrid}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
-              showGrid
-                ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
-                : "text-ink-muted hover:text-ink-primary"
-            }`}
-          >
-            <Grid3X3 className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Grade</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleFloorShadow}
-            aria-pressed={showFloorShadow}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
-              showFloorShadow
-                ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
-                : "text-ink-muted hover:text-ink-primary"
-            }`}
-          >
-            <Layers className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Sombra</span>
-          </button>
-          <button
-            type="button"
-            onClick={toggleAxisIndicator}
-            aria-pressed={showAxisIndicator}
-            className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
-              showAxisIndicator
-                ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
-                : "text-ink-muted hover:text-ink-primary"
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5" aria-hidden="true" />
-            <span>Veio/Eixo</span>
-          </button>
+        {/* Optional Visual Helper Toggles + Exploded View Popover */}
+        <div className="flex flex-col items-end gap-2">
+          <div className="pointer-events-auto flex flex-wrap items-center gap-1.5 p-1 rounded bg-surface-card border border-outline-subtle shadow-[0_1px_2px_rgba(0,0,0,0.05),0_4px_8px_rgba(0,0,0,0.05)]">
+            <button
+              type="button"
+              onClick={toggleGrid}
+              aria-pressed={showGrid}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                showGrid
+                  ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
+                  : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <Grid3X3 className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Grade</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleFloorShadow}
+              aria-pressed={showFloorShadow}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                showFloorShadow
+                  ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
+                  : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Sombra</span>
+            </button>
+            <button
+              type="button"
+              onClick={toggleAxisIndicator}
+              aria-pressed={showAxisIndicator}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                showAxisIndicator
+                  ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
+                  : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Veio/Eixo</span>
+            </button>
+            <button
+              type="button"
+              disabled={!modelo}
+              aria-expanded={explodePanelOpen}
+              onClick={handleExplodeTrigger}
+              className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                isExploded
+                  ? "bg-brand-off-black text-brand-off-white border border-brand-off-black"
+                  : explodePanelOpen
+                    ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
+                    : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <Expand className="w-3.5 h-3.5" aria-hidden="true" />
+              <span className="tabular-nums">
+                {isExploded ? `Explodir · ${explodePercent}%` : "Explodir"}
+              </span>
+            </button>
+          </div>
+
+          {explodePanelOpen && modelo && (
+            <ExplodeControlPanel
+              canUseSubconjuntoMode={canUseSubconjuntoMode}
+              disabled={!modelo}
+              onClose={() => setExplodePanelOpen(false)}
+              onFrameView={triggerCameraReset}
+            />
+          )}
         </div>
       </div>
 
@@ -440,6 +525,7 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
                   glbUrl={glbUrl}
                   pecas={pecas}
                   onModelBoundsChange={handleModelBoundsChange}
+                  activeSceneBoundsRef={activeSceneBoundsRef}
                 />
               </Suspense>
 
@@ -475,6 +561,7 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
 
               <CameraRig
                 modelBounds={modelBounds}
+                activeSceneBoundsRef={activeSceneBoundsRef}
                 cameraResetNonce={cameraResetNonce}
                 interactionMode={interactionMode}
                 zoomActionRef={zoomActionRef}
@@ -574,7 +661,10 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
           </button>
           <button
             type="button"
-            onClick={triggerCameraReset}
+            onClick={() => {
+              resetExplode();
+              triggerCameraReset();
+            }}
             disabled={!modelo}
             className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium text-ink-muted hover:text-ink-primary disabled:opacity-40"
           >

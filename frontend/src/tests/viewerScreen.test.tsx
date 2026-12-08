@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -28,6 +28,7 @@ vi.mock("@react-three/fiber", async () => {
       size: { width: 1000, height: 700 },
       invalidate: vi.fn(),
     }),
+    useFrame: vi.fn(),
   };
 });
 
@@ -432,5 +433,79 @@ describe("Screen 1 — TopNavBar & ViewerPage", () => {
     expect(
       screen.getByText(/Sem material — Cor cinza padrão \(#9CA3AF\)/i),
     ).toBeInTheDocument();
+  });
+
+  it("controls Exploded View in session without backend HTTP mutations and preserves assembled visible bounds", async () => {
+    const user = userEvent.setup();
+    renderViewerApp();
+
+    await waitFor(() => {
+      expect(screen.getByText("Tampo Principal")).toBeInTheDocument();
+    });
+
+    act(() => {
+      useViewerStore.getState().setVisibleBounds({
+        width: 1200,
+        height: 750,
+        depth: 800,
+        visibleCount: 2,
+      });
+    });
+
+    const callsBeforeExplode = fetchSpy.mock.calls.length;
+
+    // First click on Explodir opens popover and activates 60%
+    await user.click(screen.getByRole("button", { name: /^Explodir$/i }));
+    const panel = screen.getByTestId("explode-control-panel");
+    expect(within(panel).getByTestId("explode-percent-value")).toHaveTextContent(
+      "60%",
+    );
+    expect(screen.getByTestId("explode-active-badge")).toHaveTextContent(
+      "Explodida · 60%",
+    );
+    expect(screen.getByTestId("visible-bounds-value")).toHaveTextContent(
+      "1200 × 750 × 800 mm",
+    );
+
+    // Subconjuntos mode disabled when model has no subconjunto groups
+    const subconjuntoBtn = within(panel).getByRole("button", {
+      name: "Subconjuntos",
+    });
+    expect(subconjuntoBtn).toBeDisabled();
+
+    // Switch mode and adjust slider / preset
+    await user.click(within(panel).getByRole("button", { name: "Vertical (Y)" }));
+    expect(useViewerStore.getState().explodeMode).toBe("vertical");
+
+    const slider = within(panel).getByLabelText(/Intensidade da explosão/i);
+    fireEvent.change(slider, { target: { value: "85" } });
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.85);
+    expect(screen.getByTestId("explode-active-badge")).toHaveTextContent(
+      "Explodida · 85%",
+    );
+
+    await user.click(within(panel).getByRole("button", { name: "100%" }));
+    expect(useViewerStore.getState().explodeFactor).toBe(1);
+
+    // Toggle guide lines checkbox
+    const guidesCheckbox = within(panel).getByLabelText(/Linhas-guia/i);
+    expect(guidesCheckbox).toBeChecked();
+    await user.click(guidesCheckbox);
+    expect(guidesCheckbox).not.toBeChecked();
+    expect(useViewerStore.getState().showExplodeGuides).toBe(false);
+
+    // Quick Montar button returns to 0% and hides badge
+    await user.click(within(panel).getByRole("button", { name: /^Montar$/i }));
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+    expect(screen.queryByTestId("explode-active-badge")).not.toBeInTheDocument();
+
+    // Reset button restores factor to 0% as well
+    await user.click(within(panel).getByRole("button", { name: "35%" }));
+    expect(useViewerStore.getState().explodeFactor).toBeCloseTo(0.35);
+    await user.click(screen.getByRole("button", { name: /^Reset$/i }));
+    expect(useViewerStore.getState().explodeFactor).toBe(0);
+
+    // Zero backend requests triggered during entire explode workflow
+    expect(fetchSpy.mock.calls.length).toBe(callsBeforeExplode);
   });
 });

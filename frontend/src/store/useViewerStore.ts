@@ -1,6 +1,10 @@
 import { create } from "zustand";
 import type { ModeloResponse, PecaResponse, UnidadeMedida } from "../api/types";
 
+export type ExplodeMode = "radial" | "subconjunto" | "vertical" | "horizontal";
+
+export const DEFAULT_EXPLODE_FACTOR = 0.6;
+
 export interface VisibleBounds {
   width: number;
   height: number;
@@ -29,6 +33,10 @@ export interface ViewerState {
   cameraResetNonce: number;
   visibleBounds: VisibleBounds | null;
   uvPreviewOverrides: Record<string, UvPreviewOverride>;
+  explodeFactor: number;
+  explodeMode: ExplodeMode;
+  showExplodeGuides: boolean;
+  lastNonZeroExplodeFactor: number;
 }
 
 export interface ViewerActions {
@@ -52,6 +60,11 @@ export interface ViewerActions {
   setVisibleBounds: (bounds: VisibleBounds | null) => void;
   setUvPreviewOverride: (pecaId: string, override: UvPreviewOverride) => void;
   clearUvPreviewOverride: (pecaId: string) => void;
+  setExplodeFactor: (factor: number) => void;
+  toggleExplode: () => void;
+  setExplodeMode: (mode: ExplodeMode) => void;
+  toggleExplodeGuides: () => void;
+  resetExplode: () => void;
   resetViewerState: () => void;
 }
 
@@ -71,6 +84,10 @@ export const INITIAL_VIEWER_STATE: ViewerState = {
   cameraResetNonce: 0,
   visibleBounds: null,
   uvPreviewOverrides: {},
+  explodeFactor: 0,
+  explodeMode: "radial",
+  showExplodeGuides: true,
+  lastNonZeroExplodeFactor: DEFAULT_EXPLODE_FACTOR,
 };
 
 /**
@@ -112,6 +129,12 @@ export const useViewerStore = create<ViewerStore>((set) => ({
         displayUnit: modelo.unidade_medida,
         visibleBounds: isSameModelo ? state.visibleBounds : null,
         uvPreviewOverrides: isSameModelo ? state.uvPreviewOverrides : {},
+        explodeFactor: isSameModelo ? state.explodeFactor : 0,
+        explodeMode: isSameModelo ? state.explodeMode : "radial",
+        showExplodeGuides: state.showExplodeGuides,
+        lastNonZeroExplodeFactor: isSameModelo
+          ? state.lastNonZeroExplodeFactor
+          : DEFAULT_EXPLODE_FACTOR,
       };
     }),
 
@@ -212,6 +235,38 @@ export const useViewerStore = create<ViewerStore>((set) => ({
       delete next[pecaId];
       return { uvPreviewOverrides: next };
     }),
+
+  setExplodeFactor: (factor) =>
+    set((state) => {
+      if (!Number.isFinite(factor)) {
+        return state;
+      }
+      const next = Math.min(1, Math.max(0, factor));
+      return {
+        explodeFactor: next,
+        lastNonZeroExplodeFactor:
+          next > 0.01 ? next : state.lastNonZeroExplodeFactor,
+      };
+    }),
+
+  toggleExplode: () =>
+    set((state) => {
+      if (state.explodeFactor > 0.001) {
+        return { explodeFactor: 0 };
+      }
+      const restored =
+        state.lastNonZeroExplodeFactor > 0.01
+          ? state.lastNonZeroExplodeFactor
+          : DEFAULT_EXPLODE_FACTOR;
+      return { explodeFactor: restored };
+    }),
+
+  setExplodeMode: (mode) => set({ explodeMode: mode }),
+
+  toggleExplodeGuides: () =>
+    set((state) => ({ showExplodeGuides: !state.showExplodeGuides })),
+
+  resetExplode: () => set({ explodeFactor: 0 }),
 
   resetViewerState: () => set({ ...INITIAL_VIEWER_STATE }),
 }));
