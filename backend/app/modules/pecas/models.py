@@ -3,11 +3,12 @@
 import uuid
 from datetime import datetime
 from decimal import Decimal
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from app.db.base import Base, UTCDateTime, utc_now
 from sqlalchemy import (
+    JSON,
     Boolean,
     CheckConstraint,
     ForeignKey,
@@ -21,6 +22,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
@@ -50,6 +52,11 @@ class Subconjunto3D(Base):
         nullable=False,
         default=0,
         server_default=text("0"),
+    )
+    regras_acabamento: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+        default=None,
     )
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),

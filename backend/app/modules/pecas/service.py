@@ -486,11 +486,17 @@ class PecaService:
 
         member_pecas = self._resolve_modelo_pecas_by_ids(modelo_id, payload.peca_ids)
 
+        regras_json = (
+            None
+            if payload.regras_acabamento is None or payload.regras_acabamento.is_empty()
+            else payload.regras_acabamento.model_dump(mode="json")
+        )
         subconjunto = Subconjunto3D(
             modelo_id=modelo_id,
             nome=payload.nome,
             descricao=payload.descricao,
             ordem_exibicao=self.repo.get_next_subconjunto_ordem(modelo_id),
+            regras_acabamento=regras_json,
         )
 
         try:
@@ -551,6 +557,12 @@ class PecaService:
 
         if "descricao" in fields_set:
             subconjunto.descricao = payload.descricao
+
+        if "regras_acabamento" in fields_set:
+            if payload.regras_acabamento is None or payload.regras_acabamento.is_empty():
+                subconjunto.regras_acabamento = None
+            else:
+                subconjunto.regras_acabamento = payload.regras_acabamento.model_dump(mode="json")
 
         now = utc_now()
         if "peca_ids" in fields_set and payload.peca_ids is not None:

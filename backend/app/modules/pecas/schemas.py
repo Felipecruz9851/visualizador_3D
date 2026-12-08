@@ -5,7 +5,7 @@ from enum import StrEnum
 from typing import Annotated, Any, Literal
 from uuid import UUID
 
-from app.modules.acabamentos.schemas import AcabamentoSummary
+from app.modules.acabamentos.schemas import AcabamentoSummary, CategoriaAcabamento
 from app.modules.pecas.models import Peca3D, Subconjunto3D
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, model_validator
 
@@ -302,6 +302,33 @@ class PecaAtributosBatchResponse(BaseModel):
     pecas: list[PecaResponse]
 
 
+class RegrasAcabamentoSubconjuntoSchema(BaseModel):
+    """Allowed/banned finish categories and IDs scoped to a Subconjunto3D."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    categorias_permitidas: list[CategoriaAcabamento] = Field(default_factory=list)
+    acabamentos_permitidos_ids: list[UUID] = Field(default_factory=list)
+    categorias_banidas: list[CategoriaAcabamento] = Field(default_factory=list)
+    acabamentos_banidos_ids: list[UUID] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _dedupe_preserving_order(self) -> "RegrasAcabamentoSubconjuntoSchema":
+        self.categorias_permitidas = list(dict.fromkeys(self.categorias_permitidas))
+        self.acabamentos_permitidos_ids = list(dict.fromkeys(self.acabamentos_permitidos_ids))
+        self.categorias_banidas = list(dict.fromkeys(self.categorias_banidas))
+        self.acabamentos_banidos_ids = list(dict.fromkeys(self.acabamentos_banidos_ids))
+        return self
+
+    def is_empty(self) -> bool:
+        return not (
+            self.categorias_permitidas
+            or self.acabamentos_permitidos_ids
+            or self.categorias_banidas
+            or self.acabamentos_banidos_ids
+        )
+
+
 class SubconjuntoCreateRequest(BaseModel):
     """Create payload for a named Subconjunto3D and its initial member parts."""
 
@@ -310,6 +337,7 @@ class SubconjuntoCreateRequest(BaseModel):
     nome: str = Field(min_length=1, max_length=120)
     descricao: NullableText = Field(default=None, max_length=500)
     peca_ids: list[UUID] = Field(default_factory=list)
+    regras_acabamento: RegrasAcabamentoSubconjuntoSchema | None = None
 
 
 class SubconjuntoUpdateRequest(BaseModel):
@@ -320,6 +348,7 @@ class SubconjuntoUpdateRequest(BaseModel):
     nome: str | None = Field(default=None, min_length=1, max_length=120)
     descricao: NullableText = Field(default=None, max_length=500)
     peca_ids: list[UUID] | None = None
+    regras_acabamento: RegrasAcabamentoSubconjuntoSchema | None = None
 
     @model_validator(mode="after")
     def _reject_null_non_nullable_fields(self) -> "SubconjuntoUpdateRequest":
@@ -341,6 +370,7 @@ class SubconjuntoResponse(BaseModel):
     ordem_exibicao: int = Field(ge=0)
     total_pecas: int = Field(ge=0)
     peca_ids: list[UUID]
+    regras_acabamento: RegrasAcabamentoSubconjuntoSchema | None = None
     created_at: datetime
     updated_at: datetime
 
@@ -351,6 +381,12 @@ class SubconjuntoResponse(BaseModel):
             subconjunto.pecas,
             key=lambda p: (p.ordem_exibicao, p.rotulo_exibicao, str(p.id)),
         )
+        raw_regras = getattr(subconjunto, "regras_acabamento", None)
+        regras = (
+            RegrasAcabamentoSubconjuntoSchema.model_validate(raw_regras)
+            if raw_regras is not None
+            else None
+        )
         return cls(
             id=subconjunto.id,
             modelo_id=subconjunto.modelo_id,
@@ -359,6 +395,7 @@ class SubconjuntoResponse(BaseModel):
             ordem_exibicao=subconjunto.ordem_exibicao,
             total_pecas=len(ordered_pecas),
             peca_ids=[peca.id for peca in ordered_pecas],
+            regras_acabamento=regras,
             created_at=subconjunto.created_at,
             updated_at=subconjunto.updated_at,
         )

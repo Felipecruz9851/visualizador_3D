@@ -116,6 +116,33 @@ class ModeloCreateInput(BaseModel):
         return value
 
 
+class RegrasAcabamentoSchema(BaseModel):
+    """Allowed/banned finish categories and IDs for a Modelo3D or Subconjunto3D."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    categorias_permitidas: list[CategoriaAcabamento] = Field(default_factory=list)
+    acabamentos_permitidos_ids: list[UUID] = Field(default_factory=list)
+    categorias_banidas: list[CategoriaAcabamento] = Field(default_factory=list)
+    acabamentos_banidos_ids: list[UUID] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _dedupe_preserving_order(self) -> "RegrasAcabamentoSchema":
+        self.categorias_permitidas = list(dict.fromkeys(self.categorias_permitidas))
+        self.acabamentos_permitidos_ids = list(dict.fromkeys(self.acabamentos_permitidos_ids))
+        self.categorias_banidas = list(dict.fromkeys(self.categorias_banidas))
+        self.acabamentos_banidos_ids = list(dict.fromkeys(self.acabamentos_banidos_ids))
+        return self
+
+    def is_empty(self) -> bool:
+        return not (
+            self.categorias_permitidas
+            or self.acabamentos_permitidos_ids
+            or self.categorias_banidas
+            or self.acabamentos_banidos_ids
+        )
+
+
 class ModeloUpdateRequest(BaseModel):
     """Partial metadata update payload for PATCH /api/v1/modelos/{modelo_id}."""
 
@@ -131,6 +158,7 @@ class ModeloUpdateRequest(BaseModel):
     descricao: str | None = Field(default=None, max_length=2000)
     codigo_produto_externo: str | None = Field(default=None, max_length=100)
     unidade_medida: UnidadeMedida | None = Field(default=None)
+    regras_acabamento: RegrasAcabamentoSchema | None = Field(default=None)
 
     @field_validator("nome", "descricao", "codigo_produto_externo", mode="before")
     @classmethod
@@ -214,6 +242,7 @@ class ModeloResponse(BaseModel):
     glb_versao: int = Field(ge=1)
     glb_download_url: str
     contorno_poligono: ContornoPoligonoSchema | None = None
+    regras_acabamento: RegrasAcabamentoSchema | None = None
     total_pecas: int = Field(ge=0)
     pecas_pendentes_revisao: int = Field(ge=0)
     pecas_ausentes_no_3d: int = Field(ge=0)
@@ -381,6 +410,12 @@ def build_modelo_response(
         if raw_contorno is not None
         else None
     )
+    raw_regras = getattr(modelo, "regras_acabamento", None)
+    regras = (
+        RegrasAcabamentoSchema.model_validate(raw_regras)
+        if raw_regras is not None
+        else None
+    )
     return ModeloResponse(
         id=modelo.id,
         cod_modelo=modelo.cod_modelo,
@@ -394,6 +429,7 @@ def build_modelo_response(
         glb_versao=modelo.glb_versao,
         glb_download_url=f"/api/v1/modelos/{modelo.id}/glb",
         contorno_poligono=contorno,
+        regras_acabamento=regras,
         total_pecas=total_pecas,
         pecas_pendentes_revisao=pecas_pendentes_revisao,
         pecas_ausentes_no_3d=pecas_ausentes_no_3d,

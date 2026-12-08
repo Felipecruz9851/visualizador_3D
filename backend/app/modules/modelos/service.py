@@ -317,6 +317,11 @@ class ModeloService:
             modelo.codigo_produto_externo = payload.codigo_produto_externo
         if "unidade_medida" in fields_set and payload.unidade_medida is not None:
             modelo.unidade_medida = payload.unidade_medida.value
+        if "regras_acabamento" in fields_set:
+            if payload.regras_acabamento is None or payload.regras_acabamento.is_empty():
+                modelo.regras_acabamento = None
+            else:
+                modelo.regras_acabamento = payload.regras_acabamento.model_dump(mode="json")
 
         try:
             self.db.commit()

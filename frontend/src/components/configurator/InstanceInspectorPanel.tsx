@@ -1,14 +1,19 @@
+import { useMemo } from "react";
 import {
   AlertTriangle,
   ArrowUpRight,
   Copy,
   Lock,
   Magnet,
+  Palette,
   RotateCcw,
   Trash2,
   Unlock,
 } from "lucide-react";
 import { Link } from "react-router-dom";
+import { useAcabamentosList } from "../../api/acabamentos";
+import { useModeloDetail } from "../../api/modelos";
+import { useModeloSubconjuntos } from "../../api/pecas";
 import type { ModeloResponse } from "../../api/types";
 import {
   resolveModelLocalFootprint,
@@ -19,6 +24,11 @@ import {
   formatDimension,
   UNIT_CONVERSION_FACTORS,
 } from "../../three/boundsCalculator";
+import {
+  filterAllowedAcabamentos,
+  groupPecasForConfigurator,
+  UNGROUPED_PARTS_GROUP_KEY,
+} from "../../three/configurator/finishFilter";
 import { computePolygonMetrics } from "../../three/configurator/polygon2d";
 
 export interface InstanceInspectorPanelProps {
@@ -44,10 +54,44 @@ export function InstanceInspectorPanel({
   const duplicateInstance = useConfiguratorStore((s) => s.duplicateInstance);
   const removeInstance = useConfiguratorStore((s) => s.removeInstance);
   const recomputeCollisions = useConfiguratorStore((s) => s.recomputeCollisions);
+  const setInstanceGroupMaterial = useConfiguratorStore(
+    (s) => s.setInstanceGroupMaterial,
+  );
+  const resetInstanceMaterials = useConfiguratorStore(
+    (s) => s.resetInstanceMaterials,
+  );
 
   const selected = instances.find((i) => i.id === selectedInstanceId) ?? null;
   const modelo = selected ? modelosById.get(selected.modeloId) : undefined;
   const metrics = selected ? modelMetricsById[selected.modeloId] : undefined;
+
+  const selectedDetailQuery = useModeloDetail(selected?.modeloId ?? null, false);
+  const subconjuntosQuery = useModeloSubconjuntos(
+    selected?.modeloId ?? null,
+    Boolean(selected),
+  );
+  const acabamentosQuery = useAcabamentosList({ limit: 200 });
+
+  const sortedAcabamentos = useMemo(
+    () =>
+      [...(acabamentosQuery.data?.items ?? [])].sort((a, b) =>
+        `${a.categoria}:${a.codigo_acabamento}`.localeCompare(
+          `${b.categoria}:${b.codigo_acabamento}`,
+        ),
+      ),
+    [acabamentosQuery.data?.items],
+  );
+
+  const acabamentosById = useMemo(
+    () => new Map(sortedAcabamentos.map((acab) => [acab.id, acab])),
+    [sortedAcabamentos],
+  );
+
+  const materialGroups = useMemo(() => {
+    const pecas = selectedDetailQuery.data?.pecas ?? [];
+    const subconjuntos = subconjuntosQuery.data?.items ?? [];
+    return groupPecasForConfigurator(pecas, subconjuntos);
+  }, [selectedDetailQuery.data?.pecas, subconjuntosQuery.data?.items]);
 
   if (!selected || !modelo) {
     return (
@@ -265,6 +309,144 @@ export function InstanceInspectorPanel({
             </button>
           </div>
         </div>
+      </div>
+
+      {/* Session Material Switching by Subconjunto */}
+      <div className="p-4 border-b border-outline-subtle space-y-3 text-xs">
+        <div className="flex items-center justify-between gap-2">
+          <span className="inline-flex items-center gap-1.5 font-semibold uppercase tracking-wider text-[10px] text-ink-muted">
+            <Palette className="w-3.5 h-3.5" aria-hidden="true" />
+            <span>Materiais na Sessão</span>
+          </span>
+          {Object.keys(selected.materialOverrides ?? {}).length > 0 ? (
+            <button
+              type="button"
+              onClick={() => resetInstanceMaterials(selected.id)}
+              className="text-[11px] font-medium text-brand-off-black hover:underline"
+            >
+              Restaurar padrão
+            </button>
+          ) : null}
+        </div>
+
+        <p className="text-[11px] text-ink-subtle leading-snug">
+          Troca temporária apenas nesta sessão do configurador, preservando
+          escala e rotação UV de cada peça.
+        </p>
+
+        {selectedDetailQuery.isLoading ? (
+          <p className="text-[11px] text-ink-subtle">
+            Carregando grupos de peças...
+          </p>
+        ) : materialGroups.length === 0 ? (
+          <p className="rounded border border-outline-subtle bg-surface p-2.5 text-[11px] text-ink-subtle">
+            Nenhuma peça geométrica ativa encontrada neste modelo.
+          </p>
+        ) : (
+          <div className="space-y-2.5">
+            {materialGroups.map((group) => {
+              const overrideId = selected.materialOverrides?.[group.key] ?? "";
+              const overrideAcab = overrideId
+                ? acabamentosById.get(overrideId)
+                : undefined;
+              const { allowed, resolution } = filterAllowedAcabamentos(
+                sortedAcabamentos,
+                modelo.regras_acabamento,
+                group.subconjunto?.regras_acabamento,
+              );
+              const isOutOfPolicyOverride =
+                Boolean(overrideAcab) &&
+                !allowed.some((item) => item.id === overrideAcab?.id);
+              const sourceLabel =
+                resolution.source === "subconjunto"
+                  ? "Regra do subconjunto"
+                  : resolution.source === "modelo"
+                    ? "Regra do modelo"
+                    : "Todos liberados";
+
+              return (
+                <div
+                  key={group.key}
+                  className="rounded border border-outline-subtle bg-surface p-2.5 space-y-1.5"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="font-medium text-ink-primary truncate">
+                        {group.nome}
+                      </p>
+                      <p className="text-[10px] text-ink-subtle">
+                        {group.pecas.length}{" "}
+                        {group.pecas.length === 1 ? "peça" : "peças"} ·{" "}
+                        {sourceLabel}
+                      </p>
+                    </div>
+                    {overrideId ? (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setInstanceGroupMaterial(selected.id, group.key, null)
+                        }
+                        className="shrink-0 text-[10px] font-medium text-ink-muted hover:text-ink-primary underline"
+                      >
+                        Padrão
+                      </button>
+                    ) : null}
+                  </div>
+
+                  {group.key === UNGROUPED_PARTS_GROUP_KEY ? (
+                    <p className="text-[10px] text-ink-subtle leading-snug">
+                      Aplica o acabamento selecionado a todas as peças sem
+                      subconjunto mantendo escala e rotação individuais.
+                    </p>
+                  ) : null}
+
+                  <div className="flex items-center gap-2">
+                    {overrideAcab ? (
+                      <span
+                        className="h-5 w-5 shrink-0 rounded-xs border border-outline-base"
+                        style={{ backgroundColor: overrideAcab.cor_hex }}
+                        aria-hidden="true"
+                      />
+                    ) : null}
+                    <select
+                      aria-label={`Acabamento para ${group.nome}`}
+                      value={overrideId}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setInstanceGroupMaterial(
+                          selected.id,
+                          group.key,
+                          val ? val : null,
+                        );
+                      }}
+                      className="h-8 w-full min-w-0 rounded border border-outline-base bg-surface-card px-2 text-xs text-ink-primary focus:border-brand-off-black focus:outline-none"
+                    >
+                      <option value="">Padrão do modelo</option>
+                      {isOutOfPolicyOverride && overrideAcab ? (
+                        <option value={overrideAcab.id}>
+                          {overrideAcab.codigo_acabamento} —{" "}
+                          {overrideAcab.descricao} (fora da regra atual)
+                        </option>
+                      ) : null}
+                      {allowed.map((acab) => (
+                        <option key={acab.id} value={acab.id}>
+                          {acab.codigo_acabamento} — {acab.descricao} (
+                          {acab.categoria})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {sortedAcabamentos.length > 0 && allowed.length === 0 ? (
+                    <p className="text-[10px] text-error-text">
+                      Nenhum acabamento liberado pelas regras configuradas.
+                    </p>
+                  ) : null}
+                </div>
+              );
+            })}
+          </div>
+        )}
       </div>
 
       {/* Contour & Cadastro Link (Strict separation between Exhibition & Cadastro) */}

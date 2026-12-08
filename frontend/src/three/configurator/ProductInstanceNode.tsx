@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useGLTF } from "@react-three/drei";
-import type { ThreeEvent } from "@react-three/fiber";
+import { useThree, type ThreeEvent } from "@react-three/fiber";
 import * as THREE from "three";
+import { useAcabamentosList } from "../../api/acabamentos";
 import { buildGlbUrl } from "../../api/client";
 import { useModeloDetail } from "../../api/modelos";
 import type { ModeloResponse } from "../../api/types";
@@ -14,6 +15,8 @@ import {
   applyModeloPecasToClonedScene,
   prepareNormalizedClonedModel,
 } from "./cloneModelScene";
+import { buildEffectivePecasWithOverrides } from "./finishFilter";
+import { defaultMaterialResolver } from "../materialResolver";
 import type { Point2D } from "./polygon2d";
 
 useGLTF.setDecoderPath("/draco/");
@@ -182,8 +185,28 @@ export function ProductInstanceNode({
   );
 
   const gltf = useGLTF(glbUrl, "/draco/");
+  const invalidate = useThree((s) => s.invalidate);
   const detailQuery = useModeloDetail(modelo.id, false);
+  const acabamentosQuery = useAcabamentosList({ limit: 200 });
   const pecas = detailQuery.data?.pecas ?? [];
+
+  const acabamentosById = useMemo(
+    () =>
+      new Map(
+        (acabamentosQuery.data?.items ?? []).map((acab) => [acab.id, acab]),
+      ),
+    [acabamentosQuery.data?.items],
+  );
+
+  const effectivePecas = useMemo(
+    () =>
+      buildEffectivePecasWithOverrides(
+        pecas,
+        instance.materialOverrides,
+        acabamentosById,
+      ),
+    [pecas, instance.materialOverrides, acabamentosById],
+  );
 
   const setModelMetrics = useConfiguratorStore((s) => s.setModelMetrics);
   const hoverInstance = useConfiguratorStore((s) => s.hoverInstance);
@@ -202,8 +225,15 @@ export function ProductInstanceNode({
   }, [modelo.id, prepared.widthM, prepared.heightM, prepared.depthM, setModelMetrics]);
 
   useEffect(() => {
-    applyModeloPecasToClonedScene(prepared, pecas);
-  }, [prepared, pecas]);
+    applyModeloPecasToClonedScene(prepared, effectivePecas);
+    invalidate();
+  }, [prepared, effectivePecas, invalidate]);
+
+  useEffect(() => {
+    return defaultMaterialResolver.subscribe(() => {
+      invalidate();
+    });
+  }, [invalidate]);
 
   const footprint = useMemo(
     () =>

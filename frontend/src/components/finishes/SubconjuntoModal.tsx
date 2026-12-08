@@ -1,11 +1,21 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, Layers, Search, X } from "lucide-react";
+import { AlertCircle, Layers, Search, SlidersHorizontal, X } from "lucide-react";
+import { useAcabamentosList } from "../../api/acabamentos";
 import { ApiError } from "../../api/client";
 import {
   useCreateModeloSubconjunto,
   useUpdateSubconjunto,
 } from "../../api/pecas";
-import type { PecaResponse, SubconjuntoResponse } from "../../api/types";
+import type {
+  PecaResponse,
+  RegrasAcabamento,
+  SubconjuntoResponse,
+} from "../../api/types";
+import { FinishRulesEditor } from "./FinishRulesEditor";
+import {
+  isRuleEmpty,
+  normalizeFinishRule,
+} from "../../three/configurator/finishFilter";
 
 export interface SubconjuntoModalProps {
   isOpen: boolean;
@@ -38,10 +48,13 @@ export function SubconjuntoModal({
   const [nome, setNome] = useState("");
   const [descricao, setDescricao] = useState("");
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [regrasAcabamento, setRegrasAcabamento] =
+    useState<RegrasAcabamento | null>(null);
   const [search, setSearch] = useState("");
   const [touched, setTouched] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
+  const acabamentosQuery = useAcabamentosList({ limit: 200 });
   const createMutation = useCreateModeloSubconjunto();
   const updateMutation = useUpdateSubconjunto();
   const isSaving = createMutation.isPending || updateMutation.isPending;
@@ -62,10 +75,12 @@ export function SubconjuntoModal({
       setNome(editingSubconjunto.nome);
       setDescricao(editingSubconjunto.descricao ?? "");
       setSelectedIds(editingSubconjunto.peca_ids);
+      setRegrasAcabamento(editingSubconjunto.regras_acabamento ?? null);
     } else {
       setNome("");
       setDescricao("");
       setSelectedIds(initialSelectedPecaIds);
+      setRegrasAcabamento(null);
     }
     setSearch("");
     setTouched(false);
@@ -122,6 +137,7 @@ export function SubconjuntoModal({
             nome: trimmedNome,
             descricao: descricao.trim() || null,
             peca_ids: selectedIds,
+            regras_acabamento: normalizeFinishRule(regrasAcabamento),
           },
         });
       } else {
@@ -131,6 +147,7 @@ export function SubconjuntoModal({
             nome: trimmedNome,
             descricao: descricao.trim() || null,
             peca_ids: selectedIds,
+            regras_acabamento: normalizeFinishRule(regrasAcabamento),
           },
         });
       }
@@ -343,6 +360,36 @@ export function SubconjuntoModal({
               )}
             </div>
           </div>
+
+          <details className="rounded border border-outline-subtle bg-surface p-3.5">
+            <summary className="flex cursor-pointer list-none items-center justify-between gap-2 text-xs font-medium text-ink-primary">
+              <span className="inline-flex items-center gap-1.5">
+                <SlidersHorizontal className="h-3.5 w-3.5" aria-hidden="true" />
+                <span>Acabamentos Permitidos / Banidos (Configurador 3D)</span>
+              </span>
+              <span
+                className={`rounded-xs border px-1.5 py-0.5 text-[10px] font-medium ${
+                  isRuleEmpty(regrasAcabamento)
+                    ? "border-outline-subtle bg-surface-card text-ink-muted"
+                    : "border-brand-off-black bg-brand-off-white text-brand-off-black"
+                }`}
+              >
+                {isRuleEmpty(regrasAcabamento)
+                  ? "Em branco (herda modelo)"
+                  : "Regra do subconjunto"}
+              </span>
+            </summary>
+
+            <div className="mt-3 border-t border-outline-subtle pt-3">
+              <FinishRulesEditor
+                value={regrasAcabamento}
+                acabamentos={acabamentosQuery.data?.items ?? []}
+                onChange={setRegrasAcabamento}
+                compact
+                inheritHint="Em branco: herda as regras do modelo (ou permite todos os acabamentos caso o modelo também esteja em branco)."
+              />
+            </div>
+          </details>
 
           <div className="flex justify-end gap-3 border-t border-outline-subtle pt-4">
             <button

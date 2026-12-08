@@ -1213,6 +1213,29 @@ components:
           format: binary
           description: Nova versão do arquivo glTF 2.0 binário (.glb), máximo 100 MB (MAX_GLB_SIZE_BYTES = 104857600)
 
+    RegrasAcabamentoSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        categorias_permitidas:
+          type: array
+          items:
+            $ref: "#/components/schemas/CategoriaAcabamento"
+        acabamentos_permitidos_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+        categorias_banidas:
+          type: array
+          items:
+            $ref: "#/components/schemas/CategoriaAcabamento"
+        acabamentos_banidos_ids:
+          type: array
+          items:
+            type: string
+            format: uuid
+
     ModeloUpdateRequest:
       type: object
       additionalProperties: false
@@ -1243,6 +1266,10 @@ components:
             os valores canônicos armazenados em `mm` (`dim_x`, `dim_y`, `dim_z`) nem reescalar
             vértices do `.glb`; o frontend aplica apenas conversão visual (`mm` ×1, `cm` ÷10,
             `m` ÷1000).
+        regras_acabamento:
+          oneOf:
+            - $ref: "#/components/schemas/RegrasAcabamentoSchema"
+            - type: "null"
 
     ModeloResponse:
       type: object
@@ -1295,6 +1322,10 @@ components:
         contorno_poligono:
           oneOf:
             - $ref: "#/components/schemas/ContornoPoligonoSchema"
+            - type: "null"
+        regras_acabamento:
+          oneOf:
+            - $ref: "#/components/schemas/RegrasAcabamentoSchema"
             - type: "null"
         total_pecas:
           type: integer
@@ -2120,6 +2151,10 @@ components:
             type: string
             format: uuid
           default: []
+        regras_acabamento:
+          oneOf:
+            - $ref: "#/components/schemas/RegrasAcabamentoSchema"
+            - type: "null"
 
     SubconjuntoUpdateRequest:
       type: object
@@ -2137,6 +2172,10 @@ components:
           items:
             type: string
             format: uuid
+        regras_acabamento:
+          oneOf:
+            - $ref: "#/components/schemas/RegrasAcabamentoSchema"
+            - type: "null"
 
     SubconjuntoResponse:
       type: object
@@ -2164,6 +2203,10 @@ components:
           items:
             type: string
             format: uuid
+        regras_acabamento:
+          oneOf:
+            - $ref: "#/components/schemas/RegrasAcabamentoSchema"
+            - type: "null"
         created_at:
           type: string
           format: date-time

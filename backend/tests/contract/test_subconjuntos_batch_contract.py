@@ -265,3 +265,91 @@ def test_batch_upsert_and_delete_acabamentos_on_parts_and_subconjuntos(
 
     # Base still keeps its laca finish
     assert client.get(f"/api/v1/pecas/{base_peca['id']}").json()["atributos"]["acabamento_id"] == finishes["laca"]["id"]
+
+
+def test_regras_acabamento_on_modelo_and_subconjunto(
+    client: TestClient,
+    glb_factory: Any,
+) -> None:
+    """Persist, deduplicate, clear, and validate regras_acabamento on Modelo3D and Subconjunto3D."""
+    modelo, pecas = _create_modelo(client, glb_factory, cod_modelo="MOD-REGRAS-01")
+    finishes = _create_finishes(client)
+    madeira_id = finishes["madeira"]["id"]
+    laca_id = finishes["laca"]["id"]
+
+    # Default regras_acabamento is None (all allowed)
+    assert modelo["regras_acabamento"] is None
+
+    # Save rules on Modelo3D (dedupes categories and IDs)
+    patch_mod = client.patch(
+        f"/api/v1/modelos/{modelo['id']}",
+        json={
+            "regras_acabamento": {
+                "categorias_permitidas": ["madeira", "madeira"],
+                "acabamentos_permitidos_ids": [laca_id, laca_id],
+                "categorias_banidas": ["tecido"],
+                "acabamentos_banidos_ids": [madeira_id],
+            }
+        },
+    )
+    assert patch_mod.status_code == 200, patch_mod.text
+    mod_rules = patch_mod.json()["regras_acabamento"]
+    assert mod_rules == {
+        "categorias_permitidas": ["madeira"],
+        "acabamentos_permitidos_ids": [laca_id],
+        "categorias_banidas": ["tecido"],
+        "acabamentos_banidos_ids": [madeira_id],
+    }
+
+    # Empty rules normalize back to None
+    clear_mod = client.patch(
+        f"/api/v1/modelos/{modelo['id']}",
+        json={
+            "regras_acabamento": {
+                "categorias_permitidas": [],
+                "acabamentos_permitidos_ids": [],
+                "categorias_banidas": [],
+                "acabamentos_banidos_ids": [],
+            }
+        },
+    )
+    assert clear_mod.status_code == 200
+    assert clear_mod.json()["regras_acabamento"] is None
+
+    # Create Subconjunto3D with explicit finish rules
+    sub_resp = client.post(
+        f"/api/v1/modelos/{modelo['id']}/subconjuntos",
+        json={
+            "nome": "Tampo",
+            "peca_ids": [pecas[0]["id"]],
+            "regras_acabamento": {
+                "categorias_permitidas": ["madeira"],
+                "acabamentos_permitidos_ids": [],
+                "categorias_banidas": [],
+                "acabamentos_banidos_ids": [madeira_id],
+            },
+        },
+    )
+    assert sub_resp.status_code == 201, sub_resp.text
+    sub = sub_resp.json()
+    assert sub["regras_acabamento"] == {
+        "categorias_permitidas": ["madeira"],
+        "acabamentos_permitidos_ids": [],
+        "categorias_banidas": [],
+        "acabamentos_banidos_ids": [madeira_id],
+    }
+
+    # Update Subconjunto3D rules to null (inherits modelo/all)
+    sub_clear = client.patch(
+        f"/api/v1/subconjuntos/{sub['id']}",
+        json={"regras_acabamento": None},
+    )
+    assert sub_clear.status_code == 200
+    assert sub_clear.json()["regras_acabamento"] is None
+
+    # Invalid category returns 422
+    bad_cat = client.patch(
+        f"/api/v1/modelos/{modelo['id']}",
+        json={"regras_acabamento": {"categorias_permitidas": ["vidro"]}},
+    )
+    assert bad_cat.status_code == 422

@@ -4,14 +4,19 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
+  AcabamentoListResponse,
   AmbienteDetailResponse,
   AmbienteListResponse,
+  ModeloComPecasResponse,
   ModeloListResponse,
   ModeloResponse,
+  RegrasAcabamento,
+  SubconjuntoListResponse,
 } from "../api/types";
 import { TopNavBar } from "../components/layout/TopNavBar";
 import { ConfiguratorPage } from "../pages/ConfiguratorPage";
 import { useConfiguratorStore } from "../store/useConfiguratorStore";
+import { UNGROUPED_PARTS_GROUP_KEY } from "../three/configurator/finishFilter";
 
 vi.mock("@react-three/fiber", async () => {
   const three = await import("three");
@@ -53,7 +58,14 @@ vi.mock("@react-three/drei", async () => {
   };
 });
 
-function makeModelo(): ModeloResponse {
+function makeModelo(
+  regrasAcabamento: RegrasAcabamento | null = {
+    categorias_permitidas: [],
+    acabamentos_permitidos_ids: [],
+    categorias_banidas: ["tecido"],
+    acabamentos_banidos_ids: [],
+  },
+): ModeloResponse {
   return {
     id: "mod-sofa",
     cod_modelo: "MOD-SOFA-45",
@@ -79,7 +91,8 @@ function makeModelo(): ModeloResponse {
       ],
       arestas_snap_desabilitadas: [],
     },
-    total_pecas: 1,
+    regras_acabamento: regrasAcabamento,
+    total_pecas: 3,
     pecas_pendentes_revisao: 0,
     pecas_ausentes_no_3d: 0,
     created_at: "2026-12-01T00:00:00Z",
@@ -112,6 +125,187 @@ describe("ConfiguratorPage & Navigation Split (Exibição × Configuração & Ca
     fetchSpy = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
       const method = (init?.method ?? "GET").toUpperCase();
+
+      if (url.includes("/api/v1/acabamentos") && method === "GET") {
+        const acabPayload: AcabamentoListResponse = {
+          items: [
+            {
+              id: "mad-1",
+              codigo_acabamento: "MAD-01",
+              descricao: "Carvalho Natural",
+              categoria: "madeira",
+              cor_hex: "#9B6B43",
+              codigo_lamina: "CRV-01",
+              cor_codigo: null,
+              brilho: null,
+              textura: null,
+              codigo_tecido: null,
+              parametros_visuais: null,
+              possui_material_usdz: false,
+              material_usdz_nome_original: null,
+              material_usdz_tamanho_bytes: null,
+              material_usdz_versao: 0,
+              material_preview_url: null,
+              material_pbr: null,
+              pecas_vinculadas_count: 0,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+            {
+              id: "lac-1",
+              codigo_acabamento: "LAC-01",
+              descricao: "Laca Off-White",
+              categoria: "laca",
+              cor_hex: "#F2EFE9",
+              codigo_lamina: null,
+              cor_codigo: "OW-01",
+              brilho: "acetinado",
+              textura: null,
+              codigo_tecido: null,
+              parametros_visuais: null,
+              possui_material_usdz: false,
+              material_usdz_nome_original: null,
+              material_usdz_tamanho_bytes: null,
+              material_usdz_versao: 0,
+              material_preview_url: null,
+              material_pbr: null,
+              pecas_vinculadas_count: 0,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+            {
+              id: "tec-1",
+              codigo_acabamento: "TEC-01",
+              descricao: "Linho Cru",
+              categoria: "tecido",
+              cor_hex: "#D6CFC2",
+              codigo_lamina: null,
+              cor_codigo: null,
+              brilho: null,
+              textura: null,
+              codigo_tecido: "LIN-01",
+              parametros_visuais: null,
+              possui_material_usdz: false,
+              material_usdz_nome_original: null,
+              material_usdz_tamanho_bytes: null,
+              material_usdz_versao: 0,
+              material_preview_url: null,
+              material_pbr: null,
+              pecas_vinculadas_count: 0,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+          total: 3,
+          limit: 200,
+          offset: 0,
+        };
+        return new Response(JSON.stringify(acabPayload), { status: 200 });
+      }
+
+      if (url.includes("/api/v1/modelos/mod-sofa/subconjuntos") && method === "GET") {
+        const subs: SubconjuntoListResponse = {
+          items: [
+            {
+              id: "sub-estrutura",
+              modelo_id: "mod-sofa",
+              nome: "Estrutura",
+              descricao: null,
+              ordem_exibicao: 1,
+              total_pecas: 1,
+              peca_ids: ["peca-1"],
+              regras_acabamento: {
+                categorias_permitidas: ["madeira"],
+                acabamentos_permitidos_ids: [],
+                categorias_banidas: [],
+                acabamentos_banidos_ids: [],
+              },
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+            },
+          ],
+          total: 1,
+        };
+        return new Response(JSON.stringify(subs), { status: 200 });
+      }
+
+      if (url.includes("/api/v1/modelos/mod-sofa") && method === "GET") {
+        const detailPayload: ModeloComPecasResponse = {
+          modelo,
+          pecas: [
+            {
+              id: "peca-1",
+              modelo_id: "mod-sofa",
+              node_name_3d: "Base_Mesh",
+              node_path_3d: "Root/Base_Mesh",
+              rotulo_exibicao: "Base Madeira",
+              codigo_peca_externo: null,
+              dim_x: 1600,
+              dim_y: 800,
+              dim_z: 900,
+              tem_material_glb: true,
+              usa_cor_padrao_cinza: false,
+              cor_padrao_hex: "#9CA3AF",
+              visivel_padrao: true,
+              status_conciliacao: "ativa",
+              observacoes: null,
+              ordem_exibicao: 0,
+              subconjunto_id: "sub-estrutura",
+              subconjunto_nome: "Estrutura",
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+              atributos: null,
+            },
+            {
+              id: "peca-2",
+              modelo_id: "mod-sofa",
+              node_name_3d: "Braco_Esq",
+              node_path_3d: "Root/Braco_Esq",
+              rotulo_exibicao: "Braço Esquerdo",
+              codigo_peca_externo: null,
+              dim_x: 200,
+              dim_y: 600,
+              dim_z: 800,
+              tem_material_glb: true,
+              usa_cor_padrao_cinza: false,
+              cor_padrao_hex: "#9CA3AF",
+              visivel_padrao: true,
+              status_conciliacao: "ativa",
+              observacoes: null,
+              ordem_exibicao: 1,
+              subconjunto_id: null,
+              subconjunto_nome: null,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+              atributos: null,
+            },
+            {
+              id: "peca-3",
+              modelo_id: "mod-sofa",
+              node_name_3d: "Braco_Dir",
+              node_path_3d: "Root/Braco_Dir",
+              rotulo_exibicao: "Braço Direito",
+              codigo_peca_externo: null,
+              dim_x: 200,
+              dim_y: 600,
+              dim_z: 800,
+              tem_material_glb: true,
+              usa_cor_padrao_cinza: false,
+              cor_padrao_hex: "#9CA3AF",
+              visivel_padrao: true,
+              status_conciliacao: "ativa",
+              observacoes: null,
+              ordem_exibicao: 2,
+              subconjunto_id: null,
+              subconjunto_nome: null,
+              created_at: "2026-12-01T00:00:00Z",
+              updated_at: "2026-12-01T00:00:00Z",
+              atributos: null,
+            },
+          ],
+        };
+        return new Response(JSON.stringify(detailPayload), { status: 200 });
+      }
 
       if (url.includes("/api/v1/modelos") && method === "GET") {
         const listPayload: ModeloListResponse = {
@@ -277,5 +471,68 @@ describe("ConfiguratorPage & Navigation Split (Exibição × Configuração & Ca
     expect(sent.nome).toBe("Showroom Chanfrado");
     expect(sent.sala_config.modo).toBe("chanfrada");
     expect(sent.itens[0].rot_y_graus).toBe(45);
+  });
+
+  it("allows session material switching per subconjunto and consolidated ungrouped group obeying finish rules", async () => {
+    const user = userEvent.setup();
+    renderConfiguratorApp();
+
+    await waitFor(() => {
+      expect(screen.getByText("Sofá Angular")).toBeInTheDocument();
+    });
+
+    await user.click(screen.getByRole("button", { name: /Adicionar/i }));
+
+    const inspector = screen.getByRole("complementary", {
+      name: /Inspetor do Produto Selecionado/i,
+    });
+
+    const estruturaSelect = await within(inspector).findByLabelText(
+      "Acabamento para Estrutura",
+    );
+    const semSubconjuntoSelect = await within(inspector).findByLabelText(
+      "Acabamento para Demais Peças (Sem Subconjunto)",
+    );
+
+    // Regra do subconjunto Estrutura permite apenas madeira (mad-1)
+    expect(
+      within(estruturaSelect).getByRole("option", { name: /MAD-01/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(estruturaSelect).queryByRole("option", { name: /LAC-01/i }),
+    ).toBeNull();
+    expect(
+      within(estruturaSelect).queryByRole("option", { name: /TEC-01/i }),
+    ).toBeNull();
+
+    // Grupo consolidado "Peças sem subconjunto" herda regra do modelo (bane tecido tec-1, mantém mad-1 e lac-1)
+    expect(within(inspector).getByText(/2 peças · Regra do modelo/i)).toBeInTheDocument();
+    expect(
+      within(semSubconjuntoSelect).getByRole("option", { name: /MAD-01/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(semSubconjuntoSelect).getByRole("option", { name: /LAC-01/i }),
+    ).toBeInTheDocument();
+    expect(
+      within(semSubconjuntoSelect).queryByRole("option", { name: /TEC-01/i }),
+    ).toBeNull();
+
+    await user.selectOptions(estruturaSelect, "mad-1");
+    await user.selectOptions(semSubconjuntoSelect, "lac-1");
+
+    expect(useConfiguratorStore.getState().instances[0].materialOverrides).toEqual({
+      "sub-estrutura": "mad-1",
+      [UNGROUPED_PARTS_GROUP_KEY]: "lac-1",
+    });
+
+    // Troca em sessão não deve disparar PUT/PATCH no backend de cadastro
+    const mutatingCalls = fetchSpy.mock.calls.filter(([, init]) => {
+      const m = (init?.method ?? "GET").toUpperCase();
+      return m === "PUT" || m === "PATCH";
+    });
+    expect(mutatingCalls).toHaveLength(0);
+
+    await user.click(within(inspector).getByRole("button", { name: /Restaurar padrão/i }));
+    expect(useConfiguratorStore.getState().instances[0].materialOverrides).toEqual({});
   });
 });

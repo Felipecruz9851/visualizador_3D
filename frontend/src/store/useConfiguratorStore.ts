@@ -30,6 +30,7 @@ export interface ConfiguratorInstance {
   rotYDeg: number;
   travado: boolean;
   ordemExibicao: number;
+  materialOverrides: Record<string, string>;
 }
 
 export interface ModelFootprintMetrics {
@@ -68,7 +69,10 @@ function cloneSnapConfig(snap: SnapConfig): SnapConfig {
 }
 
 function cloneInstances(instances: ConfiguratorInstance[]): ConfiguratorInstance[] {
-  return instances.map((i) => ({ ...i }));
+  return instances.map((i) => ({
+    ...i,
+    materialOverrides: { ...i.materialOverrides },
+  }));
 }
 
 export function resolveModelLocalFootprint(
@@ -160,6 +164,12 @@ export interface ConfiguratorState {
     instanceId: string,
     patch: Partial<Pick<ConfiguratorInstance, "rotulo" | "travado">>,
   ) => void;
+  setInstanceGroupMaterial: (
+    instanceId: string,
+    groupKey: string,
+    acabamentoId: string | null,
+  ) => void;
+  resetInstanceMaterials: (instanceId: string) => void;
   recomputeCollisions: (modelosById: ReadonlyMap<string, ModeloResponse>) => void;
 
   setSalaModo: (modo: SalaModo) => void;
@@ -293,6 +303,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
       rotYDeg: item.rot_y_graus,
       travado: item.travado,
       ordemExibicao: item.ordem_exibicao ?? idx,
+      materialOverrides: {},
     }));
     set((state) => ({
       activeAmbienteId: ambiente.id,
@@ -438,6 +449,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
       rotYDeg: 0,
       travado: false,
       ordemExibicao: state.instances.length,
+      materialOverrides: {},
     };
 
     set((curr) => ({
@@ -464,6 +476,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
         posZ: Number((source.posZ + 0.5).toFixed(4)),
         travado: false,
         ordemExibicao: state.instances.length,
+        materialOverrides: { ...source.materialOverrides },
       };
       return {
         past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
@@ -542,6 +555,33 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
         item.id === instanceId ? { ...item, ...patch } : item,
       ),
       isDirty: true,
+    }));
+  },
+
+  setInstanceGroupMaterial: (instanceId, groupKey, acabamentoId) => {
+    set((state) => ({
+      past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
+      future: [],
+      instances: state.instances.map((item) => {
+        if (item.id !== instanceId) return item;
+        const nextOverrides = { ...item.materialOverrides };
+        if (acabamentoId === null || acabamentoId === "") {
+          delete nextOverrides[groupKey];
+        } else {
+          nextOverrides[groupKey] = acabamentoId;
+        }
+        return { ...item, materialOverrides: nextOverrides };
+      }),
+    }));
+  },
+
+  resetInstanceMaterials: (instanceId) => {
+    set((state) => ({
+      past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
+      future: [],
+      instances: state.instances.map((item) =>
+        item.id === instanceId ? { ...item, materialOverrides: {} } : item,
+      ),
     }));
   },
 

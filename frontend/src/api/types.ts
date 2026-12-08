@@ -71,12 +71,20 @@ export interface ModeloCreateInput {
   arquivo_glb: File;
 }
 
+export interface RegrasAcabamento {
+  categorias_permitidas: CategoriaAcabamento[];
+  acabamentos_permitidos_ids: string[];
+  categorias_banidas: CategoriaAcabamento[];
+  acabamentos_banidos_ids: string[];
+}
+
 export interface ModeloUpdateRequest {
   cod_modelo?: string;
   nome?: string | null;
   descricao?: string | null;
   codigo_produto_externo?: string | null;
   unidade_medida?: UnidadeMedida;
+  regras_acabamento?: RegrasAcabamento | null;
 }
 
 export interface VerticePoligono2D {
@@ -110,6 +118,7 @@ export interface ModeloResponse {
   glb_versao: number;
   glb_download_url: string;
   contorno_poligono?: ContornoPoligono | null;
+  regras_acabamento?: RegrasAcabamento | null;
   total_pecas: number;
   pecas_pendentes_revisao: number;
   pecas_ausentes_no_3d: number;
@@ -462,12 +471,14 @@ export interface SubconjuntoCreateRequest {
   nome: string;
   descricao?: string | null;
   peca_ids?: string[];
+  regras_acabamento?: RegrasAcabamento | null;
 }
 
 export interface SubconjuntoUpdateRequest {
   nome?: string;
   descricao?: string | null;
   peca_ids?: string[];
+  regras_acabamento?: RegrasAcabamento | null;
 }
 
 export interface SubconjuntoResponse {
@@ -478,6 +489,7 @@ export interface SubconjuntoResponse {
   ordem_exibicao: number;
   total_pecas: number;
   peca_ids: string[];
+  regras_acabamento?: RegrasAcabamento | null;
   created_at: string;
   updated_at: string;
 }
