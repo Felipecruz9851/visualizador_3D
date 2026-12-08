@@ -7,12 +7,21 @@ from app.core.config import get_settings
 from app.db.base import Base
 from app.db.session import create_db_engine
 from app.modules.acabamentos.models import Acabamento
+from app.modules.ambientes.models import Ambiente3D, AmbienteItem3D
 from app.modules.modelos.models import Modelo3D
 from app.modules.pecas.models import Peca3D, PecaAtributo3D, Subconjunto3D
 from sqlalchemy import Connection
 
 # Ensure all ORM models are registered on Base.metadata for autogenerate discovery.
-_REGISTERED_MODELS = (Modelo3D, Acabamento, Subconjunto3D, Peca3D, PecaAtributo3D)
+_REGISTERED_MODELS = (
+    Modelo3D,
+    Acabamento,
+    Subconjunto3D,
+    Peca3D,
+    PecaAtributo3D,
+    Ambiente3D,
+    AmbienteItem3D,
+)
 
 config = context.config
 

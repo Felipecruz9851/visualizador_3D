@@ -26,6 +26,7 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.db.session import create_db_engine  # noqa: E402
 from app.modules.acabamentos.models import Acabamento  # noqa: E402
+from app.modules.ambientes.models import Ambiente3D, AmbienteItem3D  # noqa: E402
 from app.modules.modelos.models import Modelo3D  # noqa: E402
 from app.modules.pecas.models import Peca3D, PecaAtributo3D, Subconjunto3D  # noqa: E402
 from app.storage.glb_store import GlbStorage  # noqa: E402
@@ -38,6 +39,8 @@ TOPOLOGICAL_TABLES: tuple[Table, ...] = (
     Subconjunto3D.__table__,
     Peca3D.__table__,
     PecaAtributo3D.__table__,
+    Ambiente3D.__table__,
+    AmbienteItem3D.__table__,
 )
 REVERSE_FK_TABLES: tuple[Table, ...] = tuple(reversed(TOPOLOGICAL_TABLES))
 

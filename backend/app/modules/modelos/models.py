@@ -2,13 +2,15 @@
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from app.db.base import Base, UTCDateTime, utc_now
-from sqlalchemy import BigInteger, CheckConstraint, Index, Integer, String, Text, Uuid, func, text
+from sqlalchemy import JSON, BigInteger, CheckConstraint, Index, Integer, String, Text, Uuid, func, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 if TYPE_CHECKING:
+    from app.modules.ambientes.models import AmbienteItem3D
     from app.modules.pecas.models import Peca3D, Subconjunto3D
 
 
@@ -46,6 +48,11 @@ class Modelo3D(Base):
         default=1,
         server_default=text("1"),
     )
+    contorno_poligono: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+        default=None,
+    )
     created_at: Mapped[datetime] = mapped_column(
         UTCDateTime(),
         nullable=False,
@@ -68,6 +75,12 @@ class Modelo3D(Base):
     )
     subconjuntos: Mapped[list["Subconjunto3D"]] = relationship(
         "Subconjunto3D",
+        back_populates="modelo",
+        cascade="all, delete-orphan",
+        passive_deletes=True,
+    )
+    ambiente_itens: Mapped[list["AmbienteItem3D"]] = relationship(
+        "AmbienteItem3D",
         back_populates="modelo",
         cascade="all, delete-orphan",
         passive_deletes=True,

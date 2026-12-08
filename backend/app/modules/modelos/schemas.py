@@ -10,7 +10,8 @@ from app.modules.acabamentos.schemas import (
     MaterialPbrSummary,
     build_material_pbr_fields,
 )
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from app.modules.modelos.geometry_validator import validate_and_normalize_polygon
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
 class UnidadeMedida(StrEnum):
@@ -144,6 +145,58 @@ class ModeloUpdateRequest(BaseModel):
         return value
 
 
+class VerticePoligono2D(BaseModel):
+    """2D vertex in XZ plane (meters, centered on model base pivot)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    x: float = Field(ge=-100.0, le=100.0)
+    z: float = Field(ge=-100.0, le=100.0)
+
+
+class ContornoPoligonoSchema(BaseModel):
+    """Normalized simple 2D polygon footprint saved on Modelo3D for configurator snap."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    versao: Literal[1] = 1
+    unidade: Literal["m"] = "m"
+    origem: Literal["centro_base"] = "centro_base"
+    vertices: list[VerticePoligono2D] = Field(min_length=3, max_length=64)
+    arestas_snap_desabilitadas: list[int] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_polygon_geometry(self) -> "ContornoPoligonoSchema":
+        raw_vertices = [(v.x, v.z) for v in self.vertices]
+        norm_vertices, norm_disabled = validate_and_normalize_polygon(
+            raw_vertices,
+            self.arestas_snap_desabilitadas,
+        )
+        self.vertices = [VerticePoligono2D(x=x, z=z) for x, z in norm_vertices]
+        self.arestas_snap_desabilitadas = norm_disabled
+        return self
+
+
+class ContornoPoligonoUpdateRequest(BaseModel):
+    """Request payload for PUT /api/v1/modelos/{modelo_id}/contorno."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    vertices: list[VerticePoligono2D] = Field(min_length=3, max_length=64)
+    arestas_snap_desabilitadas: list[int] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def _validate_polygon_geometry(self) -> "ContornoPoligonoUpdateRequest":
+        raw_vertices = [(v.x, v.z) for v in self.vertices]
+        norm_vertices, norm_disabled = validate_and_normalize_polygon(
+            raw_vertices,
+            self.arestas_snap_desabilitadas,
+        )
+        self.vertices = [VerticePoligono2D(x=x, z=z) for x, z in norm_vertices]
+        self.arestas_snap_desabilitadas = norm_disabled
+        return self
+
+
 class ModeloResponse(BaseModel):
     """Serialized Modelo3D representation with derived part counters."""
 
@@ -160,6 +213,7 @@ class ModeloResponse(BaseModel):
     glb_sha256: str = Field(min_length=64, max_length=64, pattern=_SHA256_PATTERN)
     glb_versao: int = Field(ge=1)
     glb_download_url: str
+    contorno_poligono: ContornoPoligonoSchema | None = None
     total_pecas: int = Field(ge=0)
     pecas_pendentes_revisao: int = Field(ge=0)
     pecas_ausentes_no_3d: int = Field(ge=0)
@@ -321,6 +375,12 @@ def build_modelo_response(
     pecas_ausentes_no_3d: int = 0,
 ) -> ModeloResponse:
     """Build ModeloResponse from an ORM Modelo3D instance and aggregated part counts."""
+    raw_contorno = getattr(modelo, "contorno_poligono", None)
+    contorno = (
+        ContornoPoligonoSchema.model_validate(raw_contorno)
+        if raw_contorno is not None
+        else None
+    )
     return ModeloResponse(
         id=modelo.id,
         cod_modelo=modelo.cod_modelo,
@@ -333,6 +393,7 @@ def build_modelo_response(
         glb_sha256=modelo.glb_sha256,
         glb_versao=modelo.glb_versao,
         glb_download_url=f"/api/v1/modelos/{modelo.id}/glb",
+        contorno_poligono=contorno,
         total_pecas=total_pecas,
         pecas_pendentes_revisao=pecas_pendentes_revisao,
         pecas_ausentes_no_3d=pecas_ausentes_no_3d,

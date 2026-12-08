@@ -6,6 +6,7 @@ from app.core.config import Settings, get_settings
 from app.core.errors import ErrorResponse
 from app.db.session import get_db
 from app.modules.modelos.schemas import (
+    ContornoPoligonoUpdateRequest,
     ModeloComPecasResponse,
     ModeloConciliacaoResponse,
     ModeloCreateInput,
@@ -227,3 +228,44 @@ async def replace_modelo_glb(
         filename=arquivo_glb.filename,
         glb_bytes=glb_bytes,
     )
+
+
+@router.put(
+    "/{modelo_id}/contorno",
+    response_model=ModeloResponse,
+    operation_id="updateModeloContorno",
+    summary="Salvar ou atualizar o polígono de contorno (vista de topo) do modelo 3D",
+    responses={
+        404: _COMMON_ERROR_RESPONSES[404],
+        422: _COMMON_ERROR_RESPONSES[422],
+    },
+)
+def update_modelo_contorno(
+    modelo_id: UUID,
+    payload: ContornoPoligonoUpdateRequest,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ModeloResponse:
+    """Validate and persist custom top-view polygon contour on Modelo3D."""
+    service = ModeloService(db, settings)
+    return service.update_contorno_poligono(modelo_id, payload)
+
+
+@router.delete(
+    "/{modelo_id}/contorno",
+    response_model=ModeloResponse,
+    operation_id="deleteModeloContorno",
+    summary="Remover polígono customizado restaurando a bounding box automática do modelo",
+    responses={
+        404: _COMMON_ERROR_RESPONSES[404],
+        422: _COMMON_ERROR_RESPONSES[422],
+    },
+)
+def delete_modelo_contorno(
+    modelo_id: UUID,
+    db: Session = Depends(get_db),
+    settings: Settings = Depends(get_settings),
+) -> ModeloResponse:
+    """Clear custom polygon contour so Modelo3D reverts to automatic Box3 footprint."""
+    service = ModeloService(db, settings)
+    return service.delete_contorno_poligono(modelo_id)

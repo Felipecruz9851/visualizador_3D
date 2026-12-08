@@ -79,6 +79,24 @@ export interface ModeloUpdateRequest {
   unidade_medida?: UnidadeMedida;
 }
 
+export interface VerticePoligono2D {
+  x: number;
+  z: number;
+}
+
+export interface ContornoPoligono {
+  versao: 1;
+  unidade: "m";
+  origem: "centro_base";
+  vertices: VerticePoligono2D[];
+  arestas_snap_desabilitadas: number[];
+}
+
+export interface ContornoPoligonoUpdateRequest {
+  vertices: VerticePoligono2D[];
+  arestas_snap_desabilitadas?: number[];
+}
+
 export interface ModeloResponse {
   id: string;
   cod_modelo: string;
@@ -91,11 +109,120 @@ export interface ModeloResponse {
   glb_sha256: string;
   glb_versao: number;
   glb_download_url: string;
+  contorno_poligono?: ContornoPoligono | null;
   total_pecas: number;
   pecas_pendentes_revisao: number;
   pecas_ausentes_no_3d: number;
   created_at: string;
   updated_at: string;
+}
+
+export type SalaModo =
+  | "livre"
+  | "retangular"
+  | "em_l"
+  | "chanfrada"
+  | "personalizada";
+
+export interface ParedeSegmento {
+  id: string;
+  x1: number;
+  z1: number;
+  x2: number;
+  z2: number;
+  altura_m: number;
+  espessura_m: number;
+  snap_habilitado: boolean;
+}
+
+export interface SalaConfig {
+  modo: SalaModo;
+  largura_m: number;
+  profundidade_m: number;
+  altura_parede_m: number;
+  mostrar_paredes: boolean;
+  paredes: ParedeSegmento[];
+}
+
+export interface SnapConfig {
+  habilitado: boolean;
+  distancia_m: number;
+  auto_alinhar_rotacao: boolean;
+  evitar_colisao: boolean;
+  passo_rotacao_graus: number;
+}
+
+export interface AmbienteItemUpsertInput {
+  id?: string | null;
+  modelo_id: string;
+  rotulo?: string | null;
+  pos_x: number;
+  pos_y: number;
+  pos_z: number;
+  rot_y_graus: number;
+  travado: boolean;
+  ordem_exibicao: number;
+}
+
+export interface AmbienteItemResponse {
+  id: string;
+  ambiente_id: string;
+  modelo_id: string;
+  rotulo: string | null;
+  pos_x: number;
+  pos_y: number;
+  pos_z: number;
+  rot_y_graus: number;
+  travado: boolean;
+  ordem_exibicao: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AmbienteCreateRequest {
+  nome: string;
+  descricao?: string | null;
+  unidade_exibicao?: UnidadeMedida;
+  sala_config?: SalaConfig;
+  snap_config?: SnapConfig;
+  itens?: AmbienteItemUpsertInput[];
+}
+
+export interface AmbienteUpdateRequest {
+  nome?: string;
+  descricao?: string | null;
+  unidade_exibicao?: UnidadeMedida;
+}
+
+export interface AmbienteCenaSyncRequest {
+  unidade_exibicao?: UnidadeMedida;
+  sala_config: SalaConfig;
+  snap_config: SnapConfig;
+  itens: AmbienteItemUpsertInput[];
+}
+
+export interface AmbienteResponse {
+  id: string;
+  nome: string;
+  descricao: string | null;
+  unidade_exibicao: UnidadeMedida;
+  sala_config: SalaConfig;
+  snap_config: SnapConfig;
+  total_itens: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AmbienteDetailResponse {
+  ambiente: AmbienteResponse;
+  itens: AmbienteItemResponse[];
+}
+
+export interface AmbienteListResponse {
+  items: AmbienteResponse[];
+  total: number;
+  limit: number;
+  offset: number;
 }
 
 export interface ModeloListResponse {

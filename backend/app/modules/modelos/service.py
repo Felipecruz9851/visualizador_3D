@@ -22,6 +22,8 @@ from app.modules.modelos.models import Modelo3D
 from app.modules.modelos.repository import ModeloPartCounts, ModeloRepository
 from app.modules.modelos.schemas import (
     ConciliacaoResumo,
+    ContornoPoligonoSchema,
+    ContornoPoligonoUpdateRequest,
     ModeloComPecasResponse,
     ModeloConciliacaoResponse,
     ModeloCreateInput,
@@ -339,6 +341,30 @@ class ModeloService:
         self.repo.delete_modelo(modelo)
         self.db.commit()
         self._cleanup_model_dir_best_effort(modelo_id, context="post-commit delete_modelo")
+
+    def update_contorno_poligono(
+        self,
+        modelo_id: UUID,
+        payload: ContornoPoligonoUpdateRequest,
+    ) -> ModeloResponse:
+        """Persist normalized 2D top-view polygon contour on Modelo3D."""
+        modelo = self._require_modelo(modelo_id)
+        contorno = ContornoPoligonoSchema(
+            vertices=payload.vertices,
+            arestas_snap_desabilitadas=payload.arestas_snap_desabilitadas,
+        )
+        modelo.contorno_poligono = contorno.model_dump(mode="json")
+        self.db.commit()
+        self.db.refresh(modelo)
+        return self._serialize_modelo(modelo)
+
+    def delete_contorno_poligono(self, modelo_id: UUID) -> ModeloResponse:
+        """Clear custom 2D polygon contour so the model falls back to automatic Box3 footprint."""
+        modelo = self._require_modelo(modelo_id)
+        modelo.contorno_poligono = None
+        self.db.commit()
+        self.db.refresh(modelo)
+        return self._serialize_modelo(modelo)
 
     def prepare_glb_download(
         self,

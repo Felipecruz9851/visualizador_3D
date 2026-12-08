@@ -11,6 +11,7 @@ from app.core.middleware import ContentLengthGuardMiddleware, RequestIdMiddlewar
 from app.db.migrations import ensure_database_migrated
 from app.db.session import create_db_engine, create_session_factory, engine, get_db
 from app.modules.acabamentos.router import router as acabamentos_router
+from app.modules.ambientes.router import router as ambientes_router
 from app.modules.health.router import router as health_router
 from app.modules.modelos.router import router as modelos_router
 from app.modules.pecas.router import router as pecas_router
@@ -93,6 +94,7 @@ def create_app(settings_override: Settings | None = None) -> FastAPI:
     application.include_router(modelos_router, prefix="/api/v1")
     application.include_router(pecas_router, prefix="/api/v1")
     application.include_router(acabamentos_router, prefix="/api/v1")
+    application.include_router(ambientes_router, prefix="/api/v1")
 
     frontend_dist_dir = settings.FRONTEND_DIST_DIR.resolve()
     frontend_index = frontend_dist_dir / "index.html"

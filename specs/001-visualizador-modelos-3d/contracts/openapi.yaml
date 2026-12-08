@@ -20,6 +20,8 @@ tags:
     description: Gestão de peças extraídas ou lógicas e vinculação de acabamentos/veio/trama
   - name: Acabamentos
     description: Catálogo padronizado de acabamentos (madeira, laca, pintura_eletrostatica, tecido)
+  - name: Ambientes
+    description: Ambientes 3D salvos do configurador interativo com salas, snap e itens posicionados
 
 paths:
   /api/v1/health:
@@ -98,6 +100,46 @@ paths:
           $ref: "#/components/responses/ConflictError"
         "413":
           $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/contorno:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    put:
+      tags: [Modelos]
+      summary: Salvar ou atualizar o polígono de contorno (vista de topo) do modelo 3D
+      operationId: updateModeloContorno
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContornoPoligonoUpdateRequest"
+      responses:
+        "200":
+          description: Polígono de contorno atualizado no modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Modelos]
+      summary: Remover polígono customizado restaurando a bounding box automática do modelo
+      operationId: deleteModeloContorno
+      responses:
+        "200":
+          description: Polígono customizado removido do modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -248,6 +290,46 @@ paths:
           $ref: "#/components/responses/NotFoundError"
         "413":
           $ref: "#/components/responses/PayloadTooLargeError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/modelos/{modelo_id}/contorno:
+    parameters:
+      - $ref: "#/components/parameters/ModeloId"
+    put:
+      tags: [Modelos]
+      summary: Salvar ou atualizar o polígono de contorno (vista de topo) do modelo 3D
+      operationId: updateModeloContorno
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ContornoPoligonoUpdateRequest"
+      responses:
+        "200":
+          description: Polígono de contorno atualizado no modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Modelos]
+      summary: Remover polígono customizado restaurando a bounding box automática do modelo
+      operationId: deleteModeloContorno
+      responses:
+        "200":
+          description: Polígono customizado removido do modelo
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ModeloResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
         "422":
           $ref: "#/components/responses/ValidationError"
 
@@ -775,6 +857,136 @@ paths:
         "422":
           $ref: "#/components/responses/ValidationError"
 
+  /api/v1/ambientes:
+    get:
+      tags: [Ambientes]
+      summary: Listar ambientes salvos do configurador 3D
+      operationId: listAmbientes
+      parameters:
+        - name: search
+          in: query
+          schema:
+            type: string
+        - name: limit
+          in: query
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 200
+            default: 50
+        - name: offset
+          in: query
+          schema:
+            type: integer
+            minimum: 0
+            default: 0
+      responses:
+        "200":
+          description: Lista paginada de ambientes salvos
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AmbienteListResponse"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    post:
+      tags: [Ambientes]
+      summary: Criar novo ambiente 3D com configuração de sala, snap e itens
+      operationId: createAmbiente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AmbienteCreateRequest"
+      responses:
+        "201":
+          description: Ambiente criado com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AmbienteDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/ambientes/{ambiente_id}:
+    parameters:
+      - $ref: "#/components/parameters/AmbienteId"
+    get:
+      tags: [Ambientes]
+      summary: Consultar detalhes e itens posicionados de um ambiente 3D
+      operationId: getAmbiente
+      responses:
+        "200":
+          description: Detalhes do ambiente e seus itens posicionados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AmbienteDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    patch:
+      tags: [Ambientes]
+      summary: Atualizar metadados de um ambiente 3D
+      operationId: updateAmbiente
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AmbienteUpdateRequest"
+      responses:
+        "200":
+          description: Metadados do ambiente atualizados
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AmbienteResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+    delete:
+      tags: [Ambientes]
+      summary: Excluir ambiente 3D e seus itens posicionados em cascata
+      operationId: deleteAmbiente
+      responses:
+        "204":
+          description: Ambiente excluído com sucesso
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
+  /api/v1/ambientes/{ambiente_id}/cena:
+    parameters:
+      - $ref: "#/components/parameters/AmbienteId"
+    put:
+      tags: [Ambientes]
+      summary: Sincronizar atomicamente paredes, snap e itens posicionados do ambiente
+      operationId: saveAmbienteCena
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AmbienteCenaSyncRequest"
+      responses:
+        "200":
+          description: Cena sincronizada com sucesso
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AmbienteDetailResponse"
+        "404":
+          $ref: "#/components/responses/NotFoundError"
+        "422":
+          $ref: "#/components/responses/ValidationError"
+
 components:
   parameters:
     ModeloId:
@@ -800,6 +1012,13 @@ components:
         format: uuid
     AcabamentoId:
       name: acabamento_id
+      in: path
+      required: true
+      schema:
+        type: string
+        format: uuid
+    AmbienteId:
+      name: ambiente_id
       in: path
       required: true
       schema:
@@ -1073,6 +1292,10 @@ components:
           type: string
           description: Caminho relativo canônico base sem query string (`/api/v1/modelos/{id}/glb`); o cliente anexa `?v=<glb_versao>&h=<sha8>`
           example: "/api/v1/modelos/550e8400-e29b-41d4-a716-446655440000/glb"
+        contorno_poligono:
+          oneOf:
+            - $ref: "#/components/schemas/ContornoPoligonoSchema"
+            - type: "null"
         total_pecas:
           type: integer
           minimum: 0
@@ -1108,6 +1331,305 @@ components:
         offset:
           type: integer
           minimum: 0
+
+    VerticePoligono2D:
+      type: object
+      additionalProperties: false
+      required: [x, z]
+      properties:
+        x:
+          type: number
+          minimum: -100.0
+          maximum: 100.0
+        z:
+          type: number
+          minimum: -100.0
+          maximum: 100.0
+
+    ContornoPoligonoSchema:
+      type: object
+      additionalProperties: false
+      required: [vertices]
+      properties:
+        versao:
+          type: integer
+          enum: [1]
+          default: 1
+        unidade:
+          type: string
+          enum: [m]
+          default: m
+        origem:
+          type: string
+          enum: [centro_base]
+          default: centro_base
+        vertices:
+          type: array
+          minItems: 3
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/VerticePoligono2D"
+        arestas_snap_desabilitadas:
+          type: array
+          items:
+            type: integer
+
+    ContornoPoligonoUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [vertices]
+      properties:
+        vertices:
+          type: array
+          minItems: 3
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/VerticePoligono2D"
+        arestas_snap_desabilitadas:
+          type: array
+          items:
+            type: integer
+
+    ParedeSegmentoSchema:
+      type: object
+      additionalProperties: false
+      required: [id, x1, z1, x2, z2]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        x1:
+          type: number
+        z1:
+          type: number
+        x2:
+          type: number
+        z2:
+          type: number
+        altura_m:
+          type: number
+          default: 2.8
+        espessura_m:
+          type: number
+          default: 0.15
+        snap_habilitado:
+          type: boolean
+          default: true
+
+    SalaConfigSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        modo:
+          type: string
+          enum: [livre, retangular, em_l, chanfrada, personalizada]
+          default: livre
+        largura_m:
+          type: number
+          default: 6.0
+        profundidade_m:
+          type: number
+          default: 5.0
+        altura_parede_m:
+          type: number
+          default: 2.8
+        mostrar_paredes:
+          type: boolean
+          default: false
+        paredes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParedeSegmentoSchema"
+
+    SnapConfigSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        habilitado:
+          type: boolean
+          default: true
+        distancia_m:
+          type: number
+          default: 0.28
+        auto_alinhar_rotacao:
+          type: boolean
+          default: true
+        evitar_colisao:
+          type: boolean
+          default: true
+        passo_rotacao_graus:
+          type: number
+          default: 15.0
+
+    AmbienteItemUpsertInput:
+      type: object
+      additionalProperties: false
+      required: [modelo_id]
+      properties:
+        id:
+          type: [string, "null"]
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        rotulo:
+          type: [string, "null"]
+        pos_x:
+          type: number
+          default: 0.0
+        pos_y:
+          type: number
+          default: 0.0
+        pos_z:
+          type: number
+          default: 0.0
+        rot_y_graus:
+          type: number
+          default: 0.0
+        travado:
+          type: boolean
+          default: false
+        ordem_exibicao:
+          type: integer
+          default: 0
+
+    AmbienteItemResponse:
+      type: object
+      additionalProperties: false
+      required: [id, ambiente_id, modelo_id, pos_x, pos_y, pos_z, rot_y_graus, travado, ordem_exibicao, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        ambiente_id:
+          type: string
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        rotulo:
+          type: [string, "null"]
+        pos_x:
+          type: number
+        pos_y:
+          type: number
+        pos_z:
+          type: number
+        rot_y_graus:
+          type: number
+        travado:
+          type: boolean
+        ordem_exibicao:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AmbienteCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [nome]
+      properties:
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemUpsertInput"
+
+    AmbienteUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+
+    AmbienteCenaSyncRequest:
+      type: object
+      additionalProperties: false
+      required: [sala_config, snap_config]
+      properties:
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemUpsertInput"
+
+    AmbienteResponse:
+      type: object
+      additionalProperties: false
+      required: [id, nome, unidade_exibicao, sala_config, snap_config, total_itens, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        total_itens:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AmbienteDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [ambiente, itens]
+      properties:
+        ambiente:
+          $ref: "#/components/schemas/AmbienteResponse"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemResponse"
+
+    AmbienteListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteResponse"
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer
 
     ModeloComPecasResponse:
       type: object
@@ -2005,3 +2527,302 @@ components:
         offset:
           type: integer
           minimum: 0
+
+    VerticePoligono2D:
+      type: object
+      additionalProperties: false
+      required: [x, z]
+      properties:
+        x:
+          type: number
+          minimum: -100.0
+          maximum: 100.0
+        z:
+          type: number
+          minimum: -100.0
+          maximum: 100.0
+
+    ContornoPoligonoSchema:
+      type: object
+      additionalProperties: false
+      required: [vertices]
+      properties:
+        versao:
+          type: integer
+          enum: [1]
+          default: 1
+        unidade:
+          type: string
+          enum: [m]
+          default: m
+        origem:
+          type: string
+          enum: [centro_base]
+          default: centro_base
+        vertices:
+          type: array
+          minItems: 3
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/VerticePoligono2D"
+        arestas_snap_desabilitadas:
+          type: array
+          items:
+            type: integer
+
+    ContornoPoligonoUpdateRequest:
+      type: object
+      additionalProperties: false
+      required: [vertices]
+      properties:
+        vertices:
+          type: array
+          minItems: 3
+          maxItems: 64
+          items:
+            $ref: "#/components/schemas/VerticePoligono2D"
+        arestas_snap_desabilitadas:
+          type: array
+          items:
+            type: integer
+
+    ParedeSegmentoSchema:
+      type: object
+      additionalProperties: false
+      required: [id, x1, z1, x2, z2]
+      properties:
+        id:
+          type: string
+          minLength: 1
+          maxLength: 64
+        x1:
+          type: number
+        z1:
+          type: number
+        x2:
+          type: number
+        z2:
+          type: number
+        altura_m:
+          type: number
+          default: 2.8
+        espessura_m:
+          type: number
+          default: 0.15
+        snap_habilitado:
+          type: boolean
+          default: true
+
+    SalaConfigSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        modo:
+          type: string
+          enum: [livre, retangular, em_l, chanfrada, personalizada]
+          default: livre
+        largura_m:
+          type: number
+          default: 6.0
+        profundidade_m:
+          type: number
+          default: 5.0
+        altura_parede_m:
+          type: number
+          default: 2.8
+        mostrar_paredes:
+          type: boolean
+          default: false
+        paredes:
+          type: array
+          items:
+            $ref: "#/components/schemas/ParedeSegmentoSchema"
+
+    SnapConfigSchema:
+      type: object
+      additionalProperties: false
+      properties:
+        habilitado:
+          type: boolean
+          default: true
+        distancia_m:
+          type: number
+          default: 0.28
+        auto_alinhar_rotacao:
+          type: boolean
+          default: true
+        evitar_colisao:
+          type: boolean
+          default: true
+        passo_rotacao_graus:
+          type: number
+          default: 15.0
+
+    AmbienteItemUpsertInput:
+      type: object
+      additionalProperties: false
+      required: [modelo_id]
+      properties:
+        id:
+          type: [string, "null"]
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        rotulo:
+          type: [string, "null"]
+        pos_x:
+          type: number
+          default: 0.0
+        pos_y:
+          type: number
+          default: 0.0
+        pos_z:
+          type: number
+          default: 0.0
+        rot_y_graus:
+          type: number
+          default: 0.0
+        travado:
+          type: boolean
+          default: false
+        ordem_exibicao:
+          type: integer
+          default: 0
+
+    AmbienteItemResponse:
+      type: object
+      additionalProperties: false
+      required: [id, ambiente_id, modelo_id, pos_x, pos_y, pos_z, rot_y_graus, travado, ordem_exibicao, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        ambiente_id:
+          type: string
+          format: uuid
+        modelo_id:
+          type: string
+          format: uuid
+        rotulo:
+          type: [string, "null"]
+        pos_x:
+          type: number
+        pos_y:
+          type: number
+        pos_z:
+          type: number
+        rot_y_graus:
+          type: number
+        travado:
+          type: boolean
+        ordem_exibicao:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AmbienteCreateRequest:
+      type: object
+      additionalProperties: false
+      required: [nome]
+      properties:
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemUpsertInput"
+
+    AmbienteUpdateRequest:
+      type: object
+      additionalProperties: false
+      properties:
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+
+    AmbienteCenaSyncRequest:
+      type: object
+      additionalProperties: false
+      required: [sala_config, snap_config]
+      properties:
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemUpsertInput"
+
+    AmbienteResponse:
+      type: object
+      additionalProperties: false
+      required: [id, nome, unidade_exibicao, sala_config, snap_config, total_itens, created_at, updated_at]
+      properties:
+        id:
+          type: string
+          format: uuid
+        nome:
+          type: string
+        descricao:
+          type: [string, "null"]
+        unidade_exibicao:
+          $ref: "#/components/schemas/UnidadeMedida"
+        sala_config:
+          $ref: "#/components/schemas/SalaConfigSchema"
+        snap_config:
+          $ref: "#/components/schemas/SnapConfigSchema"
+        total_itens:
+          type: integer
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+
+    AmbienteDetailResponse:
+      type: object
+      additionalProperties: false
+      required: [ambiente, itens]
+      properties:
+        ambiente:
+          $ref: "#/components/schemas/AmbienteResponse"
+        itens:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteItemResponse"
+
+    AmbienteListResponse:
+      type: object
+      additionalProperties: false
+      required: [items, total, limit, offset]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AmbienteResponse"
+        total:
+          type: integer
+        limit:
+          type: integer
+        offset:
+          type: integer

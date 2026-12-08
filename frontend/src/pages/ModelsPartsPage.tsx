@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from "react";
-import { useSearchParams } from "react-router-dom";
-import { Plus, X } from "lucide-react";
+import { Link, useSearchParams } from "react-router-dom";
+import { Compass, Plus, X } from "lucide-react";
 import { buildGlbUrl } from "../api/client";
 import {
   useCreateModelo,
@@ -283,13 +283,37 @@ export function ModelsPartsPage() {
 
       {activeModelo ? (
         <div className="space-y-2">
-          {activeCacheBustedGlbUrl ? (
-            <div className="flex items-center justify-end text-[11px] text-ink-subtle">
-              <span className="font-mono">
-                Asset ativo: {activeCacheBustedGlbUrl}
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded border border-outline-subtle bg-surface-card px-4 py-2.5 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium text-ink-primary">
+                Contorno para Configurador 3D:
               </span>
+              {activeModelo.contorno_poligono ? (
+                <span className="px-2 py-0.5 rounded-xs bg-success-container border border-success-border font-mono text-[11px] font-medium text-success-text">
+                  Polígono customizado · {activeModelo.contorno_poligono.vertices.length} lados
+                </span>
+              ) : (
+                <span className="px-2 py-0.5 rounded-xs bg-surface-subtle border border-outline-subtle font-mono text-[11px] text-ink-muted">
+                  Bounding Box automática
+                </span>
+              )}
             </div>
-          ) : null}
+
+            <div className="flex items-center gap-3">
+              {activeCacheBustedGlbUrl ? (
+                <span className="hidden md:inline font-mono text-[11px] text-ink-subtle">
+                  Asset ativo: {activeCacheBustedGlbUrl}
+                </span>
+              ) : null}
+              <Link
+                to={`/contornos?modeloId=${activeModelo.id}`}
+                className="inline-flex items-center gap-1.5 h-8 px-3 rounded-xs border border-brand-off-black text-xs font-medium text-brand-off-black hover:bg-brand-off-black hover:text-brand-off-white transition-colors"
+              >
+                <Compass className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>Configurar Contorno (Topo)</span>
+              </Link>
+            </div>
+          </div>
           <PartsDataTable
             modelo={activeModelo}
             highlightedPecaId={urlPecaId}

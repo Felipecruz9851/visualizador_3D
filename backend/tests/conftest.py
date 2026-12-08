@@ -14,6 +14,7 @@ from alembic.config import Config
 from app.core.config import Settings, get_settings
 from app.db.session import create_db_engine, create_session_factory, get_db
 from app.modules.acabamentos.models import Acabamento
+from app.modules.ambientes.models import Ambiente3D, AmbienteItem3D
 from app.modules.modelos.models import Modelo3D
 from app.modules.pecas.models import Peca3D, PecaAtributo3D
 from fastapi.testclient import TestClient
@@ -303,6 +304,8 @@ def make_minimal_glb(
 def _clean_all_tables(bind_engine: Engine) -> None:
     """Remove all rows in reverse FK order to keep tests isolated across SQLite and PostgreSQL."""
     with bind_engine.begin() as conn:
+        conn.execute(delete(AmbienteItem3D))
+        conn.execute(delete(Ambiente3D))
         conn.execute(delete(PecaAtributo3D))
         conn.execute(delete(Peca3D))
         conn.execute(delete(Modelo3D))

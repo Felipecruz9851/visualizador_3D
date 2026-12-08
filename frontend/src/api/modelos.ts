@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch, buildQueryString } from "./client";
 import type {
+  ContornoPoligonoUpdateRequest,
   ModeloComPecasResponse,
   ModeloConciliacaoResponse,
   ModeloCreateInput,
@@ -110,6 +111,24 @@ export async function deleteModelo(modeloId: string): Promise<void> {
   });
 }
 
+export async function updateModeloContorno(
+  modeloId: string,
+  data: ContornoPoligonoUpdateRequest,
+): Promise<ModeloResponse> {
+  return apiFetch<ModeloResponse>(`/api/v1/modelos/${modeloId}/contorno`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export async function deleteModeloContorno(
+  modeloId: string,
+): Promise<ModeloResponse> {
+  return apiFetch<ModeloResponse>(`/api/v1/modelos/${modeloId}/contorno`, {
+    method: "DELETE",
+  });
+}
+
 export function useModelosList(params?: ListModelosParams) {
   return useQuery({
     queryKey: modelosKeys.list(params),
@@ -188,6 +207,36 @@ export function useDeleteModelo() {
       void queryClient.invalidateQueries({ queryKey: ["modelo", modeloId] });
       void queryClient.invalidateQueries({ queryKey: ["pecas"] });
       void queryClient.invalidateQueries({ queryKey: ["acabamentos"] });
+    },
+  });
+}
+
+export function useUpdateModeloContorno() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: ({
+      modeloId,
+      data,
+    }: {
+      modeloId: string;
+      data: ContornoPoligonoUpdateRequest;
+    }) => updateModeloContorno(modeloId, data),
+    onSuccess: (_res, variables) => {
+      void queryClient.invalidateQueries({ queryKey: modelosKeys.all });
+      void queryClient.invalidateQueries({
+        queryKey: ["modelo", variables.modeloId],
+      });
+    },
+  });
+}
+
+export function useDeleteModeloContorno() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: (modeloId: string) => deleteModeloContorno(modeloId),
+    onSuccess: (_res, modeloId) => {
+      void queryClient.invalidateQueries({ queryKey: modelosKeys.all });
+      void queryClient.invalidateQueries({ queryKey: ["modelo", modeloId] });
     },
   });
 }

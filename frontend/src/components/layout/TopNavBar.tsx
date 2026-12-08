@@ -7,11 +7,44 @@ export interface TopNavBarProps {
   className?: string;
 }
 
-const NAV_LINKS = [
+const EXHIBITION_LINKS = [
   { to: "/", label: "Visualizador 3D", end: true },
+  { to: "/configurador", label: "Configurador 3D", end: false },
+] as const;
+
+const CADASTRO_LINKS = [
   { to: "/modelos", label: "Modelos & Peças", end: false },
+  { to: "/contornos", label: "Contornos & Snap", end: false },
   { to: "/acabamentos", label: "Catálogo de Acabamentos", end: false },
 ] as const;
+
+function NavLinkItem({
+  to,
+  label,
+  end,
+}: {
+  to: string;
+  label: string;
+  end: boolean;
+}) {
+  return (
+    <NavLink
+      to={to}
+      end={end}
+      className={({ isActive }) =>
+        [
+          "inline-flex items-center h-full border-b-2 text-sm whitespace-nowrap transition-colors",
+          "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-inset",
+          isActive
+            ? "border-brand-off-black text-ink-primary font-medium"
+            : "border-transparent text-ink-muted hover:text-ink-primary font-normal",
+        ].join(" ")
+      }
+    >
+      {label}
+    </NavLink>
+  );
+}
 
 export function TopNavBar({ rightSlot, className = "" }: TopNavBarProps) {
   return (
@@ -19,7 +52,7 @@ export function TopNavBar({ rightSlot, className = "" }: TopNavBarProps) {
       className={`shrink-0 bg-surface-card border-b border-outline-subtle ${className}`.trim()}
     >
       <div className="max-w-[1440px] mx-auto px-6 lg:px-8 h-16 flex items-center justify-between gap-6">
-        <div className="flex items-center gap-8 h-full min-w-0">
+        <div className="flex items-center gap-6 lg:gap-8 h-full min-w-0">
           <Link
             to="/"
             className="flex items-center gap-3 shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong rounded-xs py-1"
@@ -34,26 +67,46 @@ export function TopNavBar({ rightSlot, className = "" }: TopNavBarProps) {
 
           <nav
             aria-label="Principal"
-            className="flex items-center gap-5 lg:gap-7 h-full overflow-x-auto"
+            className="flex items-center gap-4 lg:gap-5 h-full overflow-x-auto"
           >
-            {NAV_LINKS.map((item) => (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.end}
-                className={({ isActive }) =>
-                  [
-                    "inline-flex items-center h-full border-b-2 text-sm whitespace-nowrap transition-colors",
-                    "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-outline-strong focus-visible:ring-inset",
-                    isActive
-                      ? "border-brand-off-black text-ink-primary font-medium"
-                      : "border-transparent text-ink-muted hover:text-ink-primary font-normal",
-                  ].join(" ")
-                }
-              >
-                {item.label}
-              </NavLink>
-            ))}
+            <div
+              className="flex items-center gap-4 lg:gap-5 h-full"
+              data-testid="nav-group-exibicao"
+            >
+              <span className="hidden xl:inline-block text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-subtle select-none">
+                Exibição
+              </span>
+              {EXHIBITION_LINKS.map((item) => (
+                <NavLinkItem
+                  key={item.to}
+                  to={item.to}
+                  label={item.label}
+                  end={item.end}
+                />
+              ))}
+            </div>
+
+            <span
+              className="h-5 w-px bg-outline-subtle shrink-0"
+              aria-hidden="true"
+            />
+
+            <div
+              className="flex items-center gap-4 lg:gap-5 h-full"
+              data-testid="nav-group-cadastro"
+            >
+              <span className="hidden xl:inline-block text-[10px] font-semibold uppercase tracking-[0.1em] text-ink-subtle select-none">
+                Configuração & Cadastro
+              </span>
+              {CADASTRO_LINKS.map((item) => (
+                <NavLinkItem
+                  key={item.to}
+                  to={item.to}
+                  label={item.label}
+                  end={item.end}
+                />
+              ))}
+            </div>
           </nav>
         </div>
 

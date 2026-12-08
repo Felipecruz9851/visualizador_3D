@@ -17,6 +17,7 @@ from app.core.errors import ErrorCode
 from app.db.base import Base
 from app.db.session import create_db_engine
 from app.modules.acabamentos.models import Acabamento
+from app.modules.ambientes.models import Ambiente3D, AmbienteItem3D
 from app.modules.modelos.models import Modelo3D
 from app.modules.pecas.models import Peca3D, PecaAtributo3D, Subconjunto3D
 from app.storage.glb_store import GlbStorage
@@ -33,6 +34,8 @@ EXPECTED_TABLES = {
     "subconjuntos_3d",
     "pecas_3d",
     "peca_atributos_3d",
+    "ambientes_3d",
+    "ambiente_itens_3d",
 }
 
 
