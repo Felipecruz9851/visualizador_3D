@@ -15,6 +15,7 @@ import {
   applyModeloPecasToClonedScene,
   prepareNormalizedClonedModel,
 } from "./cloneModelScene";
+import { intersectRayWithFloor } from "./dragPlane";
 import { buildEffectivePecasWithOverrides } from "./finishFilter";
 import { defaultMaterialResolver } from "../materialResolver";
 import type { Point2D } from "./polygon2d";
@@ -264,13 +265,15 @@ export function ProductInstanceNode({
     if (event.button !== 0) return;
     event.stopPropagation();
     pointerDownPosRef.current = { x: event.clientX, y: event.clientY };
-    onStartDrag(instance.id, event.point.clone());
+    const floorHit = intersectRayWithFloor(event.ray, event.point);
+    onStartDrag(instance.id, floorHit);
   };
 
   const handleGizmoPointerDown = (event: ThreeEvent<PointerEvent>) => {
     if (event.button !== 0 || instance.travado) return;
     event.stopPropagation();
-    onStartRotateGizmo(instance.id, event.point.clone());
+    const floorHit = intersectRayWithFloor(event.ray, event.point);
+    onStartRotateGizmo(instance.id, floorHit);
   };
 
   return (
@@ -289,6 +292,7 @@ export function ProductInstanceNode({
           object={prepared.sceneRoot}
           onPointerDown={handleModelPointerDown}
           onPointerOver={(e: ThreeEvent<PointerEvent>) => {
+            if (useConfiguratorStore.getState().isDraggingInstance) return;
             e.stopPropagation();
             hoverInstance(instance.id);
             if (typeof document !== "undefined") {
@@ -296,6 +300,7 @@ export function ProductInstanceNode({
             }
           }}
           onPointerOut={() => {
+            if (useConfiguratorStore.getState().isDraggingInstance) return;
             hoverInstance(null);
             if (typeof document !== "undefined") {
               document.body.style.cursor = "auto";
@@ -323,12 +328,14 @@ export function ProductInstanceNode({
             rotation={[-Math.PI / 2, 0, 0]}
             onPointerDown={handleGizmoPointerDown}
             onPointerOver={(e) => {
+              if (useConfiguratorStore.getState().isDraggingInstance) return;
               e.stopPropagation();
               if (typeof document !== "undefined") {
                 document.body.style.cursor = "ew-resize";
               }
             }}
             onPointerOut={() => {
+              if (useConfiguratorStore.getState().isDraggingInstance) return;
               if (typeof document !== "undefined") {
                 document.body.style.cursor = "auto";
               }

@@ -9,7 +9,7 @@ import {
   type ComponentRef,
   type ReactNode,
 } from "react";
-import { Canvas, useThree, type ThreeEvent } from "@react-three/fiber";
+import { Canvas, useThree } from "@react-three/fiber";
 import {
   Environment,
   Lightformer,
@@ -40,6 +40,7 @@ import {
   useConfiguratorStore,
   type ConfiguratorViewMode,
 } from "../../store/useConfiguratorStore";
+import { projectClientPointToFloor } from "./dragPlane";
 import { transformPolygonToWorld } from "./polygon2d";
 import { ProductInstanceNode } from "./ProductInstanceNode";
 import { RoomEnvironmentMesh } from "./RoomEnvironmentMesh";
@@ -83,6 +84,7 @@ function ConfiguratorCameraRig({
   cameraResetNonce,
   compositionCenter,
   compositionSpan,
+  controlsRef,
   zoomActionRef,
 }: {
   viewMode: ConfiguratorViewMode;
@@ -90,10 +92,10 @@ function ConfiguratorCameraRig({
   cameraResetNonce: number;
   compositionCenter: { x: number; z: number };
   compositionSpan: number;
+  controlsRef: React.MutableRefObject<OrbitControlsHandle | null>;
   zoomActionRef: React.MutableRefObject<((factor: number) => void) | null>;
 }) {
   const { camera, size } = useThree();
-  const controlsRef = useRef<OrbitControlsHandle | null>(null);
   const lastStateKeyRef = useRef<string>("");
 
   useEffect(() => {
@@ -208,11 +210,113 @@ function ConfiguratorCameraRig({
   );
 }
 
+type ActiveConfiguratorInteraction =
+  | {
+      mode: "drag";
+      instanceId: string;
+      offsetX: number;
+      offsetZ: number;
+      baseRotYRad: number;
+      hasMoved: boolean;
+      hasPushedUndo: boolean;
+    }
+  | {
+      mode: "rotate";
+      instanceId: string;
+      centerX: number;
+      centerZ: number;
+      startPointerAngle: number;
+      startRotYDeg: number;
+      hasMoved: boolean;
+      hasPushedUndo: boolean;
+    };
+
+function ConfiguratorPointerDragController({
+  activeInteractionRef,
+  onProcessPointerOnFloor,
+  cancelPendingFrameRef,
+}: {
+  activeInteractionRef: React.MutableRefObject<ActiveConfiguratorInteraction | null>;
+  onProcessPointerOnFloor: (
+    floorPoint: THREE.Vector3,
+    altKey: boolean,
+  ) => void;
+  cancelPendingFrameRef: React.MutableRefObject<(() => void) | null>;
+}) {
+  const camera = useThree((s) => s.camera);
+  const gl = useThree((s) => s.gl);
+  const raycasterRef = useRef(new THREE.Raycaster());
+  const rafIdRef = useRef<number | null>(null);
+  const pendingPointerRef = useRef<{
+    clientX: number;
+    clientY: number;
+    altKey: boolean;
+  } | null>(null);
+
+  const cancelPending = useCallback(() => {
+    if (rafIdRef.current !== null) {
+      window.cancelAnimationFrame(rafIdRef.current);
+      rafIdRef.current = null;
+    }
+    pendingPointerRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    cancelPendingFrameRef.current = cancelPending;
+    return () => {
+      cancelPending();
+      cancelPendingFrameRef.current = null;
+    };
+  }, [cancelPending, cancelPendingFrameRef]);
+
+  useEffect(() => {
+    const onWindowPointerMove = (e: PointerEvent) => {
+      if (!activeInteractionRef.current) return;
+      pendingPointerRef.current = {
+        clientX: e.clientX,
+        clientY: e.clientY,
+        altKey: e.altKey,
+      };
+      if (rafIdRef.current !== null) return;
+
+      rafIdRef.current = window.requestAnimationFrame(() => {
+        rafIdRef.current = null;
+        const pending = pendingPointerRef.current;
+        pendingPointerRef.current = null;
+        if (!pending || !activeInteractionRef.current) return;
+        const domElement = gl?.domElement;
+        if (!domElement) return;
+        const floorPoint = projectClientPointToFloor(
+          pending.clientX,
+          pending.clientY,
+          domElement.getBoundingClientRect(),
+          camera,
+          raycasterRef.current,
+        );
+        if (floorPoint) {
+          onProcessPointerOnFloor(floorPoint, pending.altKey);
+        }
+      });
+    };
+
+    window.addEventListener("pointermove", onWindowPointerMove);
+    return () => {
+      window.removeEventListener("pointermove", onWindowPointerMove);
+      cancelPending();
+    };
+  }, [activeInteractionRef, camera, gl, onProcessPointerOnFloor, cancelPending]);
+
+  return null;
+}
+
 export function ConfiguratorViewport3D({
   modelosById,
 }: ConfiguratorViewport3DProps) {
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
+  const controlsRef = useRef<OrbitControlsHandle | null>(null);
   const zoomActionRef = useRef<((factor: number) => void) | null>(null);
+  const cancelPendingFrameRef = useRef<(() => void) | null>(null);
+  const suppressFloorClickRef = useRef(false);
 
   const instances = useConfiguratorStore((s) => s.instances);
   const selectedInstanceId = useConfiguratorStore((s) => s.selectedInstanceId);
@@ -237,9 +341,9 @@ export function ConfiguratorViewport3D({
   const updateInstanceTransform = useConfiguratorStore(
     (s) => s.updateInstanceTransform,
   );
+  const applyDragTransform = useConfiguratorStore((s) => s.applyDragTransform);
   const pushUndoCheckpoint = useConfiguratorStore((s) => s.pushUndoCheckpoint);
   const setDraggingState = useConfiguratorStore((s) => s.setDraggingState);
-  const setActiveSnapResult = useConfiguratorStore((s) => s.setActiveSnapResult);
   const recomputeCollisions = useConfiguratorStore((s) => s.recomputeCollisions);
   const removeInstance = useConfiguratorStore((s) => s.removeInstance);
   const undo = useConfiguratorStore((s) => s.undo);
@@ -252,24 +356,7 @@ export function ConfiguratorViewport3D({
   const toggleFloorShadow = useConfiguratorStore((s) => s.toggleFloorShadow);
   const triggerCameraReset = useConfiguratorStore((s) => s.triggerCameraReset);
 
-  const activeInteractionRef = useRef<
-    | {
-        mode: "drag";
-        instanceId: string;
-        offsetX: number;
-        offsetZ: number;
-        baseRotYRad: number;
-      }
-    | {
-        mode: "rotate";
-        instanceId: string;
-        centerX: number;
-        centerZ: number;
-        startPointerAngle: number;
-        startRotYDeg: number;
-      }
-    | null
-  >(null);
+  const activeInteractionRef = useRef<ActiveConfiguratorInteraction | null>(null);
 
   const altPressedRef = useRef(false);
 
@@ -363,17 +450,24 @@ export function ConfiguratorViewport3D({
         .instances.find((i) => i.id === instanceId);
       if (!inst || inst.travado) return;
 
-      pushUndoCheckpoint();
+      if (controlsRef.current) {
+        controlsRef.current.enabled = false;
+      }
+      if (typeof document !== "undefined") {
+        document.body.style.cursor = "grabbing";
+      }
       activeInteractionRef.current = {
         mode: "drag",
         instanceId,
         offsetX: inst.posX - hitWorldPoint.x,
         offsetZ: inst.posZ - hitWorldPoint.z,
         baseRotYRad: (inst.rotYDeg * Math.PI) / 180,
+        hasMoved: false,
+        hasPushedUndo: false,
       };
       setDraggingState(true, null);
     },
-    [selectInstance, pushUndoCheckpoint, setDraggingState],
+    [selectInstance, setDraggingState],
   );
 
   const handleStartRotateGizmo = useCallback(
@@ -383,7 +477,12 @@ export function ConfiguratorViewport3D({
         .instances.find((i) => i.id === instanceId);
       if (!inst || inst.travado) return;
 
-      pushUndoCheckpoint();
+      if (controlsRef.current) {
+        controlsRef.current.enabled = false;
+      }
+      if (typeof document !== "undefined") {
+        document.body.style.cursor = "ew-resize";
+      }
       const pointerAngle = Math.atan2(
         hitWorldPoint.z - inst.posZ,
         hitWorldPoint.x - inst.posX,
@@ -395,29 +494,36 @@ export function ConfiguratorViewport3D({
         centerZ: inst.posZ,
         startPointerAngle: pointerAngle,
         startRotYDeg: inst.rotYDeg,
+        hasMoved: false,
+        hasPushedUndo: false,
       };
       setDraggingState(true, null);
     },
-    [pushUndoCheckpoint, setDraggingState],
+    [setDraggingState],
   );
 
-  const handleFloorPointerMove = useCallback(
-    (event: ThreeEvent<PointerEvent>) => {
+  const processPointerOnFloor = useCallback(
+    (floorPoint: THREE.Vector3, altKey: boolean) => {
       const active = activeInteractionRef.current;
       if (!active) return;
 
-      event.stopPropagation();
+      if (!active.hasPushedUndo) {
+        pushUndoCheckpoint();
+        active.hasPushedUndo = true;
+        active.hasMoved = true;
+      }
+
       const state = useConfiguratorStore.getState();
 
       if (active.mode === "rotate") {
         const currAngle = Math.atan2(
-          event.point.z - active.centerZ,
-          event.point.x - active.centerX,
+          floorPoint.z - active.centerZ,
+          floorPoint.x - active.centerX,
         );
         // Three.js +Y rotation rotates (+X -> -Z), so clockwise screen angle maps with negative delta
         const deltaDeg = -((currAngle - active.startPointerAngle) * 180) / Math.PI;
         let nextDeg = active.startRotYDeg + deltaDeg;
-        if (!altPressedRef.current && !event.altKey) {
+        if (!altPressedRef.current && !altKey) {
           const step = state.snapConfig.passo_rotacao_graus || 15;
           nextDeg = Math.round(nextDeg / step) * step;
         }
@@ -426,8 +532,8 @@ export function ConfiguratorViewport3D({
         return;
       }
 
-      const candidatePosX = event.point.x + active.offsetX;
-      const candidatePosZ = event.point.z + active.offsetZ;
+      const candidatePosX = floorPoint.x + active.offsetX;
+      const candidatePosZ = floorPoint.z + active.offsetZ;
       const entities = buildSnapEntities(
         state.instances,
         modelosById,
@@ -447,36 +553,60 @@ export function ConfiguratorViewport3D({
         salaModo: state.salaConfig.modo,
         mostrarParedes: state.salaConfig.mostrar_paredes,
         snapConfig: state.snapConfig,
-        bypassSnap: altPressedRef.current || event.altKey,
+        bypassSnap: altPressedRef.current || altKey,
       });
 
       const snappedDeg = (snapRes.rotYRad * 180) / Math.PI;
-      updateInstanceTransform(active.instanceId, {
-        posX: Number(snapRes.posX.toFixed(4)),
-        posZ: Number(snapRes.posZ.toFixed(4)),
-        rotYDeg: Number(snappedDeg.toFixed(2)),
-      });
-      setActiveSnapResult(snapRes);
+      applyDragTransform(
+        active.instanceId,
+        {
+          posX: Number(snapRes.posX.toFixed(4)),
+          posZ: Number(snapRes.posZ.toFixed(4)),
+          rotYDeg: Number(snappedDeg.toFixed(2)),
+        },
+        snapRes,
+      );
     },
     [
       modelosById,
+      pushUndoCheckpoint,
       updateInstanceTransform,
+      applyDragTransform,
       recomputeCollisions,
-      setActiveSnapResult,
     ],
   );
 
   const finishInteraction = useCallback(() => {
-    if (!activeInteractionRef.current) return;
+    const active = activeInteractionRef.current;
+    if (!active) return;
     activeInteractionRef.current = null;
+    cancelPendingFrameRef.current?.();
+    if (controlsRef.current) {
+      controlsRef.current.enabled = true;
+    }
+    if (typeof document !== "undefined") {
+      document.body.style.cursor = "auto";
+    }
+    if (active.hasMoved) {
+      suppressFloorClickRef.current = true;
+      window.setTimeout(() => {
+        suppressFloorClickRef.current = false;
+      }, 0);
+    }
     setDraggingState(false, null);
     recomputeCollisions(modelosById);
   }, [setDraggingState, recomputeCollisions, modelosById]);
 
   useEffect(() => {
-    const onWindowUp = () => finishInteraction();
-    window.addEventListener("pointerup", onWindowUp);
-    return () => window.removeEventListener("pointerup", onWindowUp);
+    const onWindowEnd = () => finishInteraction();
+    window.addEventListener("pointerup", onWindowEnd);
+    window.addEventListener("pointercancel", onWindowEnd);
+    window.addEventListener("blur", onWindowEnd);
+    return () => {
+      window.removeEventListener("pointerup", onWindowEnd);
+      window.removeEventListener("pointercancel", onWindowEnd);
+      window.removeEventListener("blur", onWindowEnd);
+    };
   }, [finishInteraction]);
 
   // Overall composition bounds (in meters -> formatted in displayUnit)
@@ -856,13 +986,15 @@ export function ConfiguratorViewport3D({
               />
             </Environment>
 
-            {/* Invisible floor plane catching pointermove/click for drag and deselect */}
+            {/* Invisible floor plane catching click to deselect */}
             <mesh
               rotation={[-Math.PI / 2, 0, 0]}
               position={[0, 0, 0]}
-              onPointerMove={handleFloorPointerMove}
-              onPointerUp={finishInteraction}
               onClick={(e) => {
+                if (suppressFloorClickRef.current) {
+                  suppressFloorClickRef.current = false;
+                  return;
+                }
                 if (!isDraggingInstance) {
                   e.stopPropagation();
                   selectInstance(null);
@@ -878,6 +1010,7 @@ export function ConfiguratorViewport3D({
               <gridHelper
                 args={[24, 48, "#D6D3D1", "#E7E5E4"]}
                 position={[0, -0.002, 0]}
+                raycast={() => null}
                 userData={{ isHelper: true }}
               />
             )}
@@ -942,6 +1075,12 @@ export function ConfiguratorViewport3D({
               planeHeightM={snappedPlaneHeight}
             />
 
+            <ConfiguratorPointerDragController
+              activeInteractionRef={activeInteractionRef}
+              onProcessPointerOnFloor={processPointerOnFloor}
+              cancelPendingFrameRef={cancelPendingFrameRef}
+            />
+
             <ConfiguratorCameraRig
               viewMode={viewMode}
               isInteracting={isDraggingInstance}
@@ -951,6 +1090,7 @@ export function ConfiguratorViewport3D({
                 z: compositionMetrics.centerZ,
               }}
               compositionSpan={compositionMetrics.span}
+              controlsRef={controlsRef}
               zoomActionRef={zoomActionRef}
             />
           </Canvas>

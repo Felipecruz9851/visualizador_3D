@@ -23,7 +23,7 @@ class Settings(BaseSettings):
     CORS_ORIGINS: list[str] = Field(default_factory=lambda: ["http://localhost:5173"])
     LOG_LEVEL: str = "INFO"
     APP_VERSION: str = "1.0.0"
-    HOST: str = "127.0.0.1"
+    HOST: str = "0.0.0.0"
     PORT: int = 8000
     RELOAD: bool = True
 

@@ -160,6 +160,11 @@ export interface ConfiguratorState {
     patch: Partial<Pick<ConfiguratorInstance, "posX" | "posY" | "posZ" | "rotYDeg">>,
     options?: { recordHistory?: boolean },
   ) => void;
+  applyDragTransform: (
+    instanceId: string,
+    patch: Partial<Pick<ConfiguratorInstance, "posX" | "posY" | "posZ" | "rotYDeg">>,
+    snapResult: SnapResult | null,
+  ) => void;
   updateInstanceMeta: (
     instanceId: string,
     patch: Partial<Pick<ConfiguratorInstance, "rotulo" | "travado">>,
@@ -193,6 +198,11 @@ export interface ConfiguratorState {
   setDraggingState: (dragging: boolean, snapResult?: SnapResult | null) => void;
   setActiveSnapResult: (snapResult: SnapResult | null) => void;
   triggerCameraReset: () => void;
+}
+
+function normalizeRotYDeg(deg: number): number {
+  const mod = ((deg % 360) + 360) % 360;
+  return mod === 360 ? 0 : mod;
 }
 
 function captureSnapshot(state: ConfiguratorState): ConfiguratorSnapshot {
@@ -529,9 +539,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
               ...patch,
               rotYDeg:
                 patch.rotYDeg !== undefined
-                  ? ((((patch.rotYDeg % 360) + 360) % 360) === 360
-                      ? 0
-                      : ((patch.rotYDeg % 360) + 360) % 360)
+                  ? normalizeRotYDeg(patch.rotYDeg)
                   : item.rotYDeg,
             }
           : item,
@@ -543,6 +551,31 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
         future: recordHistory ? [] : state.future,
         instances: nextInstances,
         isDirty: true,
+      };
+    });
+  },
+
+  applyDragTransform: (instanceId, patch, snapResult) => {
+    set((state) => {
+      const target = state.instances.find((i) => i.id === instanceId);
+      if (!target) return state;
+      const nextInstances = state.instances.map((item) =>
+        item.id === instanceId
+          ? {
+              ...item,
+              ...patch,
+              rotYDeg:
+                patch.rotYDeg !== undefined
+                  ? normalizeRotYDeg(patch.rotYDeg)
+                  : item.rotYDeg,
+            }
+          : item,
+      );
+      return {
+        instances: nextInstances,
+        isDirty: true,
+        activeSnapResult: snapResult,
+        collidingIds: snapResult ? snapResult.collidingIds : state.collidingIds,
       };
     });
   },

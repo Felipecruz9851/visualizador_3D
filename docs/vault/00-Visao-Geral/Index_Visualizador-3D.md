@@ -49,3 +49,4 @@ Mapa de conteúdo central do projeto **Visualizador-3D**.
 - [[2026-11-27]]
 - [[2026-11-30]]
 - [[2026-12-08]]
+- [[2026-12-09]]
