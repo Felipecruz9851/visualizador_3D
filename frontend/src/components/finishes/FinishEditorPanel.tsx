@@ -91,6 +91,9 @@ export function FinishEditorPanel({
   const roughnessId = useId();
   const metalnessId = useId();
   const grainContrastId = useId();
+  const rotacaoPadraoId = useId();
+  const rotacaoPadraoHelpId = useId();
+  const rotacaoPadraoErrorId = useId();
   const usdzFileId = useId();
   const usdzAutoColorId = useId();
 
@@ -106,6 +109,7 @@ export function FinishEditorPanel({
   const [roughness, setRoughness] = useState("");
   const [metalness, setMetalness] = useState("");
   const [grainContrast, setGrainContrast] = useState("");
+  const [rotacaoPadraoGraus, setRotacaoPadraoGraus] = useState("0");
   const [usdzFile, setUsdzFile] = useState<File | null>(null);
   const [atualizarCorHexFromUsdz, setAtualizarCorHexFromUsdz] = useState(true);
 
@@ -140,6 +144,11 @@ export function FinishEditorPanel({
           ? String(finish.parametros_visuais.grain_contrast)
           : "",
       );
+      setRotacaoPadraoGraus(
+        finish.rotacao_padrao_graus !== undefined
+          ? String(finish.rotacao_padrao_graus)
+          : "0",
+      );
     } else {
       setCategoria("madeira");
       setCodigoAcabamento("");
@@ -153,6 +162,7 @@ export function FinishEditorPanel({
       setRoughness("");
       setMetalness("");
       setGrainContrast("");
+      setRotacaoPadraoGraus("0");
     }
     setTouched({});
     setFieldErrors({});
@@ -209,6 +219,15 @@ export function FinishEditorPanel({
       errors.codigo_tecido = "Informe o código do tecido.";
     }
 
+    const rotTrim = rotacaoPadraoGraus.trim();
+    if (rotTrim !== "") {
+      const parsedRot = Number(rotTrim);
+      if (!Number.isFinite(parsedRot) || parsedRot < -180 || parsedRot > 180) {
+        errors.rotacao_padrao_graus =
+          "Informe um ângulo válido entre -180° e 180°.";
+      }
+    }
+
     return errors;
   };
 
@@ -225,17 +244,22 @@ export function FinishEditorPanel({
       codigo_lamina: true,
       cor_codigo: true,
       codigo_tecido: true,
+      rotacao_padrao_graus: true,
     });
     if (Object.keys(validationErrors).length > 0) {
       setFieldErrors(validationErrors);
       return;
     }
 
+    const rotTrim = rotacaoPadraoGraus.trim();
+    const rotacaoPadraoValue = rotTrim === "" ? 0 : Number(rotTrim);
+
     const base = {
       codigo_acabamento: codigoAcabamento.trim(),
       descricao: descricao.trim(),
       cor_hex: corHex.trim().toUpperCase(),
       parametros_visuais: buildParametrosVisuais(),
+      rotacao_padrao_graus: rotacaoPadraoValue,
     };
 
     try {
@@ -285,6 +309,7 @@ export function FinishEditorPanel({
         setCodigoLamina("");
         setCorCodigo("");
         setCodigoTecido("");
+        setRotacaoPadraoGraus("0");
         setUsdzFile(null);
         if (usdzInputRef.current) {
           usdzInputRef.current.value = "";
@@ -355,6 +380,18 @@ export function FinishEditorPanel({
     (touched.descricao ? currentErrors.descricao : undefined);
   const corHexErr =
     fieldErrors.cor_hex ?? (touched.cor_hex ? currentErrors.cor_hex : undefined);
+  const rotacaoPadraoErr =
+    fieldErrors.rotacao_padrao_graus ??
+    (touched.rotacao_padrao_graus
+      ? currentErrors.rotacao_padrao_graus
+      : undefined);
+  const parsedPreviewRot = Number(rotacaoPadraoGraus.trim());
+  const previewRotDeg =
+    Number.isFinite(parsedPreviewRot) &&
+    parsedPreviewRot >= -180 &&
+    parsedPreviewRot <= 180
+      ? parsedPreviewRot
+      : 0;
 
   return (
     <aside
@@ -828,6 +865,89 @@ export function FinishEditorPanel({
               />
             </div>
           </div>
+
+          <div className="mt-3 border-t border-outline-subtle pt-3">
+            <label
+              htmlFor={rotacaoPadraoId}
+              className="mb-1 block text-[11px] font-medium text-ink-primary"
+            >
+              Rotação Padrão (°)
+            </label>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <input
+                id={rotacaoPadraoId}
+                name="rotacao_padrao_graus"
+                type="number"
+                min={-180}
+                max={180}
+                step="1"
+                value={rotacaoPadraoGraus}
+                onChange={(e) => {
+                  setRotacaoPadraoGraus(e.target.value);
+                  setFieldErrors((prev) => {
+                    const next = { ...prev };
+                    delete next.rotacao_padrao_graus;
+                    return next;
+                  });
+                }}
+                onBlur={() =>
+                  setTouched((prev) => ({
+                    ...prev,
+                    rotacao_padrao_graus: true,
+                  }))
+                }
+                aria-invalid={rotacaoPadraoErr ? "true" : "false"}
+                aria-describedby={
+                  rotacaoPadraoErr
+                    ? `${rotacaoPadraoHelpId} ${rotacaoPadraoErrorId}`
+                    : rotacaoPadraoHelpId
+                }
+                placeholder="0"
+                className={`h-9 w-24 rounded border border-outline-base bg-surface-card px-2 font-mono text-xs text-ink-primary focus:border-[1.5px] focus:border-outline-strong focus:outline-none ${
+                  rotacaoPadraoErr ? "user-invalid-fallback" : ""
+                }`}
+              />
+              {[-90, 0, 90, 180].map((preset) => {
+                const isActive = previewRotDeg === preset;
+                return (
+                  <button
+                    key={preset}
+                    type="button"
+                    aria-pressed={isActive}
+                    onClick={() => {
+                      setRotacaoPadraoGraus(String(preset));
+                      setFieldErrors((prev) => {
+                        const next = { ...prev };
+                        delete next.rotacao_padrao_graus;
+                        return next;
+                      });
+                    }}
+                    className={`h-9 flex-1 rounded-xs border px-2 font-mono text-[11px] transition-colors ${
+                      isActive
+                        ? "border-brand-off-black bg-brand-off-black text-brand-off-white"
+                        : "border-outline-subtle bg-surface-card text-ink-muted hover:border-outline-strong hover:text-ink-primary"
+                    }`}
+                  >
+                    {preset}°
+                  </button>
+                );
+              })}
+            </div>
+            <p
+              id={rotacaoPadraoHelpId}
+              className="mt-1 text-[11px] text-ink-subtle"
+            >
+              Compensa a orientação nativa da textura do material (-180° a 180°); soma-se ao ajuste individual de cada peça.
+            </p>
+            {rotacaoPadraoErr ? (
+              <p
+                id={rotacaoPadraoErrorId}
+                className="mt-1 text-xs text-error-text"
+              >
+                {rotacaoPadraoErr}
+              </p>
+            ) : null}
+          </div>
         </fieldset>
 
         {/* USDZ Material Package Upload & Preview */}
@@ -840,11 +960,14 @@ export function FinishEditorPanel({
             <div className="rounded border border-outline-subtle bg-surface-card p-2.5 space-y-2">
               <div className="flex items-start gap-2.5">
                 {finish.material_preview_url ? (
-                  <img
-                    src={resolveApiUrl(finish.material_preview_url)}
-                    alt={`Prévia de ${finish.codigo_acabamento}`}
-                    className="h-12 w-12 shrink-0 rounded border border-outline-base object-cover"
-                  />
+                  <span className="h-12 w-12 shrink-0 overflow-hidden rounded border border-outline-base">
+                    <img
+                      src={resolveApiUrl(finish.material_preview_url)}
+                      alt={`Prévia de ${finish.codigo_acabamento}`}
+                      style={{ transform: `rotate(${previewRotDeg}deg)` }}
+                      className="h-full w-full object-cover transition-transform duration-200"
+                    />
+                  </span>
                 ) : (
                   <span
                     className="flex h-12 w-12 shrink-0 items-center justify-center rounded border border-outline-base bg-surface-subtle"

@@ -136,6 +136,7 @@ export function useUpdateAcabamento() {
       void queryClient.invalidateQueries({ queryKey: acabamentosKeys.all });
       void queryClient.invalidateQueries({ queryKey: ["pecas"] });
       void queryClient.invalidateQueries({ queryKey: ["modelos"] });
+      void queryClient.invalidateQueries({ queryKey: ["modelo"] });
     },
   });
 }

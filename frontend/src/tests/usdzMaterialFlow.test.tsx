@@ -95,7 +95,8 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
   it("uploads a .usdz file during finish creation and renders the USDZ badge in the catalog", async () => {
     const user = userEvent.setup();
     let storedItems: AcabamentoResponse[] = [];
-    const usdzCreated = makeUsdzAcabamento();
+    let capturedCreateBody: Record<string, unknown> | null = null;
+    const usdzCreated = makeUsdzAcabamento({ rotacao_padrao_graus: 90 });
 
     const fetchMock = vi
       .spyOn(globalThis, "fetch")
@@ -113,7 +114,9 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
           return jsonResponse(payload);
         }
         if (url === "/api/v1/acabamentos" && method === "POST") {
+          capturedCreateBody = JSON.parse(String(init?.body));
           const plain = makeUsdzAcabamento({
+            rotacao_padrao_graus: 90,
             possui_material_usdz: false,
             material_preview_url: null,
             material_pbr: null,
@@ -141,6 +144,7 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
     await user.type(screen.getByLabelText(/Código do Acabamento/i), "MAD-USDZ-01");
     await user.type(screen.getByLabelText(/Descrição/i), "Carvalho PBR USDZ");
     await user.type(screen.getByLabelText(/Código da Lâmina/i), "LAM-USDZ-01");
+    await user.click(screen.getByRole("button", { name: "90°" }));
 
     const fileInput = screen.getByLabelText(/Anexar arquivo \.usdz/i) as HTMLInputElement;
     const fakeUsdz = new File([new Uint8Array([0x50, 0x4b, 0x03, 0x04])], "carvalho.usdz", {
@@ -151,6 +155,10 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
     await user.click(screen.getByRole("button", { name: /Cadastrar Acabamento/i }));
 
     await waitFor(() => {
+      expect(capturedCreateBody).toMatchObject({
+        codigo_acabamento: "MAD-USDZ-01",
+        rotacao_padrao_graus: 90,
+      });
       expect(fetchMock).toHaveBeenCalledWith(
         "/api/v1/acabamentos/acab-usdz-1/material-usdz",
         expect.objectContaining({ method: "PUT" }),
@@ -158,11 +166,12 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
     });
 
     expect(await screen.findByText("USDZ")).toBeInTheDocument();
+    expect(screen.getByText("Rot. 90°")).toBeInTheDocument();
   });
 
   it("updates uvPreviewOverrides live in PartInspectorPanel and persists scale/rotation", async () => {
     const user = userEvent.setup();
-    const usdzAcab = makeUsdzAcabamento();
+    const usdzAcab = makeUsdzAcabamento({ rotacao_padrao_graus: 90 });
     const peca: PecaResponse = {
       id: "peca-uv-1",
       modelo_id: "mod-1",
@@ -222,6 +231,8 @@ describe("USDZ Material Upload & Per-Part UV Controls", () => {
         </MemoryRouter>
       </QueryClientProvider>,
     );
+
+    expect(screen.getByText(/Base material: 90°/i)).toBeInTheDocument();
 
     const scaleUInput = screen.getByLabelText("Escala U") as HTMLInputElement;
     await user.clear(scaleUInput);

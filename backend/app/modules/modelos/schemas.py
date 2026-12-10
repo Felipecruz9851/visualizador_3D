@@ -287,12 +287,19 @@ class ModeloAcabamentoSummary(BaseModel):
     textura: TexturaPintura | None = None
     codigo_tecido: str | None = None
     parametros_visuais: ModeloParametrosVisuais | None = None
+    rotacao_padrao_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
     possui_material_usdz: bool = False
     material_usdz_nome_original: str | None = None
     material_usdz_tamanho_bytes: int | None = None
     material_usdz_versao: int = Field(default=0, ge=0)
     material_preview_url: str | None = None
     material_pbr: MaterialPbrSummary | None = None
+
+    @field_validator("rotacao_padrao_graus", mode="before")
+    @classmethod
+    def _coerce_rotacao_padrao_float(cls, value: Any) -> float:
+        coerced = _decimal_to_float(value)
+        return 0.0 if coerced is None else coerced
 
 
 class ModeloPecaAtributosResponse(BaseModel):
@@ -466,6 +473,7 @@ def build_peca_response(peca: Any) -> ModeloPecaResponse:
                 textura=TexturaPintura(acab.textura) if acab.textura is not None else None,
                 codigo_tecido=acab.codigo_tecido,
                 parametros_visuais=param_vis,
+                rotacao_padrao_graus=float(getattr(acab, "rotacao_padrao_graus", 0.0) or 0.0),
                 **usdz_fields,
             ),
             sentido_veio=(

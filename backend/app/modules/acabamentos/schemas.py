@@ -59,6 +59,7 @@ class _AcabamentoCreateBase(BaseModel):
     descricao: str = Field(min_length=1, max_length=255)
     cor_hex: str = Field(pattern=r"^#[0-9A-Fa-f]{6}$")
     parametros_visuais: ParametrosVisuais | None = None
+    rotacao_padrao_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
 
 
 class AcabamentoMadeiraCreate(_AcabamentoCreateBase):
@@ -123,11 +124,12 @@ class AcabamentoUpdateRequest(BaseModel):
     textura: TexturaPintura | None = None
     codigo_tecido: str | None = Field(default=None, min_length=1, max_length=64)
     parametros_visuais: ParametrosVisuais | None = None
+    rotacao_padrao_graus: float | None = Field(default=None, ge=-180.0, le=180.0)
 
     @model_validator(mode="after")
     def _reject_null_required_scalars(self) -> "AcabamentoUpdateRequest":
         """Reject explicit null on non-nullable update fields per OpenAPI contract."""
-        for field_name in ("codigo_acabamento", "descricao", "cor_hex"):
+        for field_name in ("codigo_acabamento", "descricao", "cor_hex", "rotacao_padrao_graus"):
             if field_name in self.model_fields_set and getattr(self, field_name) is None:
                 raise ValueError(f"O campo '{field_name}' não pode ser nulo.")
         return self
@@ -261,6 +263,7 @@ class AcabamentoSummary(BaseModel):
     textura: TexturaPintura | None = None
     codigo_tecido: str | None = None
     parametros_visuais: ParametrosVisuais | None = None
+    rotacao_padrao_graus: float = Field(default=0.0, ge=-180.0, le=180.0)
     possui_material_usdz: bool = False
     material_usdz_nome_original: str | None = None
     material_usdz_tamanho_bytes: int | None = None
@@ -288,6 +291,7 @@ class AcabamentoSummary(BaseModel):
                 if acabamento.parametros_visuais is not None
                 else None
             ),
+            rotacao_padrao_graus=float(getattr(acabamento, "rotacao_padrao_graus", 0.0) or 0.0),
             **usdz_fields,
         )
 

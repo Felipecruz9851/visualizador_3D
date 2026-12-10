@@ -49,6 +49,7 @@ def _seed_source_database(
             cor_hex="#A87C4F",
             codigo_lamina="LAM-FREIJO",
             parametros_visuais={"roughness": 0.65, "metalness": 0.0, "grain_contrast": 0.8},
+            rotacao_padrao_graus=Decimal("90.00"),
             created_at=custom_ts,
             updated_at=custom_ts,
         )
@@ -251,6 +252,7 @@ def test_migrate_dry_run_execute_and_idempotency(
 
         loaded_acab = dst_session.get(Acabamento, seeded["acab_wood_id"])
         assert loaded_acab is not None
+        assert loaded_acab.rotacao_padrao_graus == Decimal("90.00")
         assert loaded_acab.parametros_visuais == {
             "roughness": 0.65,
             "metalness": 0.0,

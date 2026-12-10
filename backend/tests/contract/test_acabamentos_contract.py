@@ -76,6 +76,7 @@ def test_create_acabamento_discriminated_all_four_categories(client: TestClient)
         data = resp.json()
         assert data["codigo_acabamento"] == payload["codigo_acabamento"]
         assert data["categoria"] == payload["categoria"]
+        assert data["rotacao_padrao_graus"] == 0.0
         assert data["pecas_vinculadas_count"] == 0
         assert "id" in data and "created_at" in data and "updated_at" in data
 
@@ -130,6 +131,30 @@ def test_create_acabamento_validation_errors(client: TestClient) -> None:
     )
     assert r5.status_code == 422
     assert r5.json()["error_code"] == "VALIDATION_ERROR"
+
+
+    # Out-of-range rotacao_padrao_graus
+    r6 = client.post(
+        "/api/v1/acabamentos",
+        json=_tecido_payload("TEC-ROT-ERR", rotacao_padrao_graus=181.0),
+    )
+    assert r6.status_code == 422
+    assert r6.json()["error_code"] == "VALIDATION_ERROR"
+
+    r7 = client.post(
+        "/api/v1/acabamentos",
+        json=_tecido_payload("TEC-ROT-ERR2", rotacao_padrao_graus=-181.0),
+    )
+    assert r7.status_code == 422
+    assert r7.json()["error_code"] == "VALIDATION_ERROR"
+
+    # Custom rotacao_padrao_graus on create
+    r_ok = client.post(
+        "/api/v1/acabamentos",
+        json=_tecido_payload("TEC-ROT-OK", rotacao_padrao_graus=90.0),
+    )
+    assert r_ok.status_code == 201
+    assert r_ok.json()["rotacao_padrao_graus"] == 90.0
 
 
 def test_create_acabamento_duplicate_codigo_returns_409(client: TestClient) -> None:
@@ -191,18 +216,28 @@ def test_get_and_update_acabamento_contracts(client: TestClient) -> None:
     assert client.get(f"/api/v1/acabamentos/{acab_id}").status_code == 200
     assert client.get(f"/api/v1/acabamentos/{uuid.uuid4()}").status_code == 404
 
-    # Valid partial update including codigo_acabamento
+    # Valid partial update including codigo_acabamento and rotacao_padrao_graus
     updated = client.patch(
         f"/api/v1/acabamentos/{acab_id}",
         json={
             "codigo_acabamento": "MAD-01-REV",
             "descricao": "Carvalho Mel",
             "codigo_lamina": "LAM-MEL-02",
+            "rotacao_padrao_graus": -90.0,
         },
     )
     assert updated.status_code == 200
     assert updated.json()["codigo_acabamento"] == "MAD-01-REV"
     assert updated.json()["codigo_lamina"] == "LAM-MEL-02"
+    assert updated.json()["rotacao_padrao_graus"] == -90.0
+
+    # Nulling rotacao_padrao_graus -> 422 VALIDATION_ERROR
+    null_rot = client.patch(
+        f"/api/v1/acabamentos/{acab_id}",
+        json={"rotacao_padrao_graus": None},
+    )
+    assert null_rot.status_code == 422
+    assert null_rot.json()["error_code"] == "VALIDATION_ERROR"
 
     # Immutable categoria rejected via extra="forbid"
     cat_change = client.patch(

@@ -58,6 +58,7 @@ def _to_response(acabamento: Acabamento, linked_count: int) -> AcabamentoRespons
         textura=acabamento.textura,
         codigo_tecido=acabamento.codigo_tecido,
         parametros_visuais=acabamento.parametros_visuais,
+        rotacao_padrao_graus=float(getattr(acabamento, "rotacao_padrao_graus", 0.0) or 0.0),
         pecas_vinculadas_count=linked_count,
         created_at=acabamento.created_at,
         updated_at=acabamento.updated_at,
@@ -196,6 +197,7 @@ class AcabamentoService:
             textura=_enum_or_raw(getattr(payload, "textura", None)),
             codigo_tecido=getattr(payload, "codigo_tecido", None),
             parametros_visuais=parametros,
+            rotacao_padrao_graus=payload.rotacao_padrao_graus,
         )
 
         try:
@@ -304,6 +306,9 @@ class AcabamentoService:
                 if payload.parametros_visuais is not None
                 else None
             )
+
+        if "rotacao_padrao_graus" in fields_set and payload.rotacao_padrao_graus is not None:
+            acabamento.rotacao_padrao_graus = payload.rotacao_padrao_graus
 
         if fields_set:
             acabamento.updated_at = utc_now()

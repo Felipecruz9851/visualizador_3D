@@ -2264,6 +2264,11 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ParametrosVisuais"
             - type: "null"
+        rotacao_padrao_graus:
+          type: number
+          minimum: -180
+          maximum: 180
+          default: 0
 
     AcabamentoMadeiraCreate:
       unevaluatedProperties: false
@@ -2392,6 +2397,10 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ParametrosVisuais"
             - type: "null"
+        rotacao_padrao_graus:
+          type: number
+          minimum: -180
+          maximum: 180
 
     MaterialPbrMapAsset:
       type: object
@@ -2512,6 +2521,11 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ParametrosVisuais"
             - type: "null"
+        rotacao_padrao_graus:
+          type: number
+          minimum: -180
+          maximum: 180
+          default: 0
         possui_material_usdz:
           type: boolean
           default: false

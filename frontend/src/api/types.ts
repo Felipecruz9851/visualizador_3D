@@ -252,6 +252,7 @@ export interface AcabamentoBaseFields {
   descricao: string;
   cor_hex: string;
   parametros_visuais?: ParametrosVisuais | null;
+  rotacao_padrao_graus?: number;
 }
 
 export interface AcabamentoMadeiraCreate extends AcabamentoBaseFields {
@@ -292,6 +293,7 @@ export interface AcabamentoUpdateRequest {
   textura?: TexturaPintura | null;
   codigo_tecido?: string | null;
   parametros_visuais?: ParametrosVisuais | null;
+  rotacao_padrao_graus?: number;
 }
 
 export interface MaterialPbrMapAsset {
@@ -340,6 +342,7 @@ export interface AcabamentoSummary {
   textura: TexturaPintura | null;
   codigo_tecido: string | null;
   parametros_visuais: ParametrosVisuais | null;
+  rotacao_padrao_graus?: number;
   possui_material_usdz?: boolean;
   material_usdz_nome_original?: string | null;
   material_usdz_tamanho_bytes?: number | null;

@@ -110,6 +110,7 @@ def test_peca_uv_scale_and_rotation_persists_across_single_batch_and_modelo_get(
             "cor_hex": "#D9D2C5",
             "cor_codigo": "LAC-09",
             "brilho": "acetinado",
+            "rotacao_padrao_graus": 90.0,
         },
     )
     assert acab_resp.status_code == 201
@@ -165,6 +166,7 @@ def test_peca_uv_scale_and_rotation_persists_across_single_batch_and_modelo_get(
     assert pecas_by_id[peca_tampo_id]["atributos"]["escala_textura_u"] == 2.5
     assert pecas_by_id[peca_tampo_id]["atributos"]["rotacao_textura_graus"] == 90.0
     assert pecas_by_id[peca_tampo_id]["atributos"]["acabamento"]["possui_material_usdz"] is True
+    assert pecas_by_id[peca_tampo_id]["atributos"]["acabamento"]["rotacao_padrao_graus"] == 90.0
     assert "map" in pecas_by_id[peca_tampo_id]["atributos"]["acabamento"]["material_pbr"]["maps"]
     assert pecas_by_id[peca_base_id]["atributos"]["rotacao_textura_graus"] == -45.0
 

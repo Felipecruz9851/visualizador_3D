@@ -22,6 +22,231 @@ export interface BoxProjectionOptions {
   tileHeightMeters?: number;
 }
 
+export interface MeshUvMetrics {
+  minU: number;
+  maxU: number;
+  minV: number;
+  maxV: number;
+  spanU: number;
+  spanV: number;
+  maxAbsCoord: number;
+  medianUvPerMeter: number;
+  isDegenerate: boolean;
+  isUnnormalizedCadScale: boolean;
+}
+
+const meshUvMetricsCache = new WeakMap<THREE.BufferGeometry, MeshUvMetrics>();
+
+/**
+ * Inspects UV coordinate range and physical density (UV units per 3D meter)
+ * to detect degenerate UVs and unnormalized CAD/millimeter-scale UVs.
+ */
+export function computeMeshUvMetrics(
+  geometry: THREE.BufferGeometry,
+): MeshUvMetrics {
+  const cached = meshUvMetricsCache.get(geometry);
+  if (cached) {
+    return cached;
+  }
+
+  const posAttr = geometry.attributes?.position;
+  const uvAttr = geometry.attributes?.uv;
+  if (!posAttr || posAttr.count === 0 || !uvAttr || uvAttr.count === 0) {
+    const emptyMetrics: MeshUvMetrics = {
+      minU: 0,
+      maxU: 0,
+      minV: 0,
+      maxV: 0,
+      spanU: 0,
+      spanV: 0,
+      maxAbsCoord: 0,
+      medianUvPerMeter: 0,
+      isDegenerate: true,
+      isUnnormalizedCadScale: false,
+    };
+    meshUvMetricsCache.set(geometry, emptyMetrics);
+    return emptyMetrics;
+  }
+
+  let minU = Infinity;
+  let maxU = -Infinity;
+  let minV = Infinity;
+  let maxV = -Infinity;
+  let maxAbsCoord = 0;
+  let hasNonFinite = false;
+
+  for (let i = 0; i < uvAttr.count; i += 1) {
+    const u = uvAttr.getX(i);
+    const v = uvAttr.getY(i);
+    if (!Number.isFinite(u) || !Number.isFinite(v)) {
+      hasNonFinite = true;
+      continue;
+    }
+    if (u < minU) minU = u;
+    if (u > maxU) maxU = u;
+    if (v < minV) minV = v;
+    if (v > maxV) maxV = v;
+    const absU = Math.abs(u);
+    const absV = Math.abs(v);
+    if (absU > maxAbsCoord) maxAbsCoord = absU;
+    if (absV > maxAbsCoord) maxAbsCoord = absV;
+  }
+
+  if (!Number.isFinite(minU) || !Number.isFinite(minV)) {
+    minU = 0;
+    maxU = 0;
+    minV = 0;
+    maxV = 0;
+    hasNonFinite = true;
+  }
+
+  const spanU = maxU - minU;
+  const spanV = maxV - minV;
+  const isDegenerate = hasNonFinite || Math.max(spanU, spanV) < 1e-4;
+
+  let medianUvPerMeter = 0;
+  if (!isDegenerate) {
+    const indexAttr = geometry.index;
+    const triCount = indexAttr
+      ? Math.floor(indexAttr.count / 3)
+      : Math.floor(posAttr.count / 3);
+    const maxSamples = 2000;
+    const step = Math.max(1, Math.floor(triCount / maxSamples));
+
+    const p0 = new THREE.Vector3();
+    const p1 = new THREE.Vector3();
+    const p2 = new THREE.Vector3();
+    const e1 = new THREE.Vector3();
+    const e2 = new THREE.Vector3();
+    const cross = new THREE.Vector3();
+    const densities: number[] = [];
+
+    for (let t = 0; t < triCount; t += step) {
+      const i0 = indexAttr ? indexAttr.getX(t * 3) : t * 3;
+      const i1 = indexAttr ? indexAttr.getX(t * 3 + 1) : t * 3 + 1;
+      const i2 = indexAttr ? indexAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+      if (
+        i0 >= posAttr.count ||
+        i1 >= posAttr.count ||
+        i2 >= posAttr.count ||
+        i0 >= uvAttr.count ||
+        i1 >= uvAttr.count ||
+        i2 >= uvAttr.count
+      ) {
+        continue;
+      }
+
+      p0.fromBufferAttribute(posAttr, i0);
+      p1.fromBufferAttribute(posAttr, i1);
+      p2.fromBufferAttribute(posAttr, i2);
+      e1.subVectors(p1, p0);
+      e2.subVectors(p2, p0);
+      cross.crossVectors(e1, e2);
+      const area3d = 0.5 * cross.length();
+      if (!(area3d > 1e-8)) {
+        continue;
+      }
+
+      const u0 = uvAttr.getX(i0);
+      const v0 = uvAttr.getY(i0);
+      const u1 = uvAttr.getX(i1);
+      const v1 = uvAttr.getY(i1);
+      const u2 = uvAttr.getX(i2);
+      const v2 = uvAttr.getY(i2);
+      if (
+        !Number.isFinite(u0) ||
+        !Number.isFinite(v0) ||
+        !Number.isFinite(u1) ||
+        !Number.isFinite(v1) ||
+        !Number.isFinite(u2) ||
+        !Number.isFinite(v2)
+      ) {
+        continue;
+      }
+
+      const areaUv =
+        0.5 * Math.abs((u1 - u0) * (v2 - v0) - (v1 - v0) * (u2 - u0));
+      if (!(areaUv > 1e-12)) {
+        continue;
+      }
+
+      const density = Math.sqrt(areaUv / area3d);
+      if (Number.isFinite(density)) {
+        densities.push(density);
+      }
+    }
+
+    if (densities.length > 0) {
+      densities.sort((a, b) => a - b);
+      const mid = Math.floor(densities.length / 2);
+      medianUvPerMeter =
+        densities.length % 2 === 1
+          ? densities[mid]
+          : 0.5 * (densities[mid - 1] + densities[mid]);
+    }
+  }
+
+  const isUnnormalizedCadScale =
+    !isDegenerate &&
+    medianUvPerMeter > 25 &&
+    (Math.max(spanU, spanV) > 25 || maxAbsCoord > 50);
+
+  const result: MeshUvMetrics = {
+    minU,
+    maxU,
+    minV,
+    maxV,
+    spanU,
+    spanV,
+    maxAbsCoord,
+    medianUvPerMeter,
+    isDegenerate,
+    isUnnormalizedCadScale,
+  };
+  meshUvMetricsCache.set(geometry, result);
+  return result;
+}
+
+/**
+ * Normalizes unnormalized CAD/millimeter UVs onto metric tile space (`1 UV = tileWidthMeters`)
+ * while preserving the mesh's existing continuous UV unwrap layout.
+ */
+export function createMetricNormalizedUvGeometry(
+  geometry: THREE.BufferGeometry,
+  metrics: MeshUvMetrics,
+  options?: { tileWidthMeters?: number; tileHeightMeters?: number },
+): THREE.BufferGeometry {
+  const cloned = geometry.clone();
+  if (cloned.attributes.tangent) {
+    cloned.deleteAttribute("tangent");
+  }
+
+  const uvAttr = cloned.attributes.uv;
+  if (!uvAttr || uvAttr.count === 0) {
+    return cloned;
+  }
+
+  const tileWidth = Math.max(options?.tileWidthMeters ?? 1.0, 1e-4);
+  const tileHeight = Math.max(options?.tileHeightMeters ?? 1.0, 1e-4);
+  const density = Math.max(metrics.medianUvPerMeter, 1e-4);
+  const denomU = density * tileWidth;
+  const denomV = density * tileHeight;
+
+  const uvs = new Float32Array(uvAttr.count * 2);
+  for (let i = 0; i < uvAttr.count; i += 1) {
+    const rawU = uvAttr.getX(i);
+    const rawV = uvAttr.getY(i);
+    const u = Number.isFinite(rawU) ? (rawU - metrics.minU) / denomU : 0;
+    const v = Number.isFinite(rawV) ? (rawV - metrics.minV) / denomV : 0;
+    uvs[i * 2] = Number.isFinite(u) ? u : 0;
+    uvs[i * 2 + 1] = Number.isFinite(v) ? v : 0;
+  }
+
+  cloned.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  return cloned;
+}
+
 export interface UvTransformValues {
   scaleU: number;
   scaleV: number;
@@ -276,6 +501,7 @@ function createProceduralCanvasTexture(
   texture.center.set(0.5, 0.5);
   texture.repeat.set(scaleU, scaleV);
   texture.rotation = rotationRad;
+  texture.anisotropy = 8;
   texture.needsUpdate = true;
   return texture;
 }
@@ -308,7 +534,9 @@ export function resolveUvTransform(
     ? 0
     : (orientation?.totalAngleRad ?? 0);
   const extraDeg =
-    (pbr?.default_rotation_graus ?? 0) + (atributos.rotacao_textura_graus ?? 0);
+    (atributos.acabamento.rotacao_padrao_graus ?? 0) +
+    (pbr?.default_rotation_graus ?? 0) +
+    (atributos.rotacao_textura_graus ?? 0);
   const totalRotationRad =
     baseOrientationRad +
     THREE.MathUtils.degToRad(Number.isFinite(extraDeg) ? extraDeg : 0);
@@ -497,6 +725,7 @@ export class MaterialResolver {
     cloned.center.set(0.5, 0.5);
     cloned.repeat.set(uvTransform.scaleU, uvTransform.scaleV);
     cloned.rotation = uvTransform.totalRotationRad;
+    cloned.anisotropy = 8;
     if (channel === "aoMap") {
       cloned.channel = 0;
     }
@@ -789,23 +1018,46 @@ export class MaterialResolver {
 
         const existingUv = origGeometry.attributes?.uv;
         const forcePlanar = Boolean(peca.atributos.usar_projecao_planar);
-        if (!existingUv || existingUv.count === 0 || forcePlanar) {
+        const uvMetrics = computeMeshUvMetrics(origGeometry);
+        const pbr = acabamento.material_pbr;
+        const tileWidthMeters = (pbr?.tile_width_mm ?? 1000) / 1000;
+        const tileHeightMeters = (pbr?.tile_height_mm ?? 1000) / 1000;
+
+        if (
+          !existingUv ||
+          existingUv.count === 0 ||
+          forcePlanar ||
+          uvMetrics.isDegenerate
+        ) {
           this.restoreOriginalGeometry(mesh);
-          const pbr = acabamento.material_pbr;
           const projected = createBoxProjectedGeometry(
             origGeometry,
             orientation,
             hasUsdz || forcePlanar
               ? {
                   mode: "metric",
-                  tileWidthMeters: (pbr?.tile_width_mm ?? 1000) / 1000,
-                  tileHeightMeters: (pbr?.tile_height_mm ?? 1000) / 1000,
+                  tileWidthMeters,
+                  tileHeightMeters,
                 }
               : undefined,
           );
           this.clonedGeometryMap.set(mesh, projected);
           this.clonedGeometries.add(projected);
           mesh.geometry = projected;
+          usedUvFallback = true;
+        } else if (uvMetrics.isUnnormalizedCadScale) {
+          this.restoreOriginalGeometry(mesh);
+          const normalized = createMetricNormalizedUvGeometry(
+            origGeometry,
+            uvMetrics,
+            {
+              tileWidthMeters,
+              tileHeightMeters,
+            },
+          );
+          this.clonedGeometryMap.set(mesh, normalized);
+          this.clonedGeometries.add(normalized);
+          mesh.geometry = normalized;
           usedUvFallback = true;
         } else {
           this.restoreOriginalGeometry(mesh);

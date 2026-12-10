@@ -678,9 +678,16 @@ export function PartInspectorPanel({
                   <div>
                     <div className="flex items-center justify-between text-[11px] text-ink-muted mb-1">
                       <label htmlFor={uvRotSliderId}>Rotação (°)</label>
-                      <span className="font-mono tabular-nums text-ink-primary">
-                        {uvRotDeg}°
-                      </span>
+                      <div className="flex items-center gap-2">
+                        {(atributos.acabamento.rotacao_padrao_graus ?? 0) !== 0 ? (
+                          <span className="font-mono text-[10px] tabular-nums text-ink-subtle">
+                            Base material: {atributos.acabamento.rotacao_padrao_graus}°
+                          </span>
+                        ) : null}
+                        <span className="font-mono tabular-nums text-ink-primary">
+                          {uvRotDeg}°
+                        </span>
+                      </div>
                     </div>
                     <input
                       id={uvRotSliderId}

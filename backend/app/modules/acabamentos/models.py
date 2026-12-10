@@ -2,10 +2,11 @@
 
 import uuid
 from datetime import datetime
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 from app.db.base import Base, UTCDateTime, utc_now
-from sqlalchemy import JSON, CheckConstraint, Index, Integer, String, Uuid, func, text
+from sqlalchemy import JSON, CheckConstraint, Index, Integer, Numeric, String, Uuid, func, text
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -36,6 +37,12 @@ class Acabamento(Base):
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=True,
         default=None,
+    )
+    rotacao_padrao_graus: Mapped[Decimal] = mapped_column(
+        Numeric(6, 2),
+        nullable=False,
+        default=Decimal("0.00"),
+        server_default=text("0.00"),
     )
     material_usdz_storage_key: Mapped[str | None] = mapped_column(
         String(512),
@@ -140,5 +147,9 @@ class Acabamento(Base):
             name="tecido",
         ),
         CheckConstraint("material_usdz_versao >= 0", name="usdz_versao_nonneg"),
+        CheckConstraint(
+            "rotacao_padrao_graus >= -180.0 AND rotacao_padrao_graus <= 180.0",
+            name="rotacao_padrao_range",
+        ),
         Index("ix_acabamentos_categoria", "categoria"),
     )

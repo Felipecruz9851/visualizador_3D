@@ -354,6 +354,10 @@ def _verify_migration(
                 continue
             if srow["parametros_visuais"] != drow["parametros_visuais"]:
                 errors.append(f"parametros_visuais mismatch for acabamento {ac_id}.")
+            if abs(
+                Decimal(srow["rotacao_padrao_graus"]) - Decimal(drow["rotacao_padrao_graus"])
+            ) > Decimal("0.01"):
+                errors.append(f"rotacao_padrao_graus mismatch for acabamento {ac_id}.")
 
     return errors
 

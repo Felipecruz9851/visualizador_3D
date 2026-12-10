@@ -237,6 +237,14 @@ export function FinishCatalogTable({
                             USDZ
                           </span>
                         ) : null}
+                        {(item.rotacao_padrao_graus ?? 0) !== 0 ? (
+                          <span
+                            title="Rotação padrão do material"
+                            className="rounded-xs border border-outline-subtle bg-surface px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-ink-muted"
+                          >
+                            Rot. {item.rotacao_padrao_graus}°
+                          </span>
+                        ) : null}
                       </div>
                     </td>
                     <td className="whitespace-nowrap px-4 py-3 font-mono text-xs text-ink-muted">

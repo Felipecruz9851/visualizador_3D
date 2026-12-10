@@ -5,6 +5,7 @@ import { computeGrainOrientation } from "../three/grainOrientation";
 import {
   FALLBACK_GRAY_HEX,
   MaterialResolver,
+  computeMeshUvMetrics,
   createBoxProjectedGeometry,
   getFallbackGrayMaterial,
   originalMaterialMap,
@@ -416,8 +417,131 @@ describe("grainOrientation & materialResolver", () => {
       maxU = Math.max(maxU, uvAttr.getX(i));
     }
     expect(maxU).toBeCloseTo(2.0);
+    expect(matA.map!.anisotropy).toBe(8);
 
     unsub();
     usdzResolver.dispose();
+  });
+
+  it("auto-normalizes extreme CAD-scale UVs (e.g. millimeter UVs) while preserving unwrap and falls back on degenerate UVs", async () => {
+    const loadTextureMock = vi.fn(async () => new THREE.Texture());
+    const resolver = new MaterialResolver({ loadTexture: loadTextureMock });
+
+    const fabricUsdz: AcabamentoSummary = {
+      id: "acab-linho",
+      codigo_acabamento: "LINHO-CINZA",
+      categoria: "tecido",
+      descricao: "Linho Cinza USDZ",
+      cor_hex: "#A1A1A1",
+      codigo_lamina: null,
+      cor_codigo: null,
+      brilho: null,
+      textura: null,
+      codigo_tecido: "LINHO",
+      parametros_visuais: null,
+      rotacao_padrao_graus: 90,
+      possui_material_usdz: true,
+      material_usdz_versao: 1,
+      material_pbr: {
+        shader_type: "UsdPreviewSurface",
+        material_name: "Fabric030",
+        tile_width_mm: 1000,
+        tile_height_mm: 1000,
+        default_scale_u: 1,
+        default_scale_v: 1,
+        default_rotation_graus: 15,
+        scalars: { diffuse_hex: "#5B5B5B" },
+        maps: {
+          map: {
+            url: "/api/v1/acabamentos/acab-linho/material-assets/map.png?v=1",
+            mime_type: "image/png",
+            width: 1024,
+            height: 1024,
+            color_space: "srgb",
+            wrap_s: "repeat",
+            wrap_t: "repeat",
+          },
+        },
+        warnings: [],
+      },
+    };
+
+    // 1. CAD-scale mesh: 0.9m x 0.7m x 0.9m sofa cushion with UVs scaled by 3300x
+    const cadGeo = new THREE.BoxGeometry(0.9, 0.7, 0.9);
+    const cadUv = cadGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < cadUv.count; i += 1) {
+      cadUv.setXY(i, (cadUv.getX(i) - 0.5) * 3300, (cadUv.getY(i) - 0.5) * 3300);
+    }
+    const rawMetrics = computeMeshUvMetrics(cadGeo);
+    expect(rawMetrics.isDegenerate).toBe(false);
+    expect(rawMetrics.isUnnormalizedCadScale).toBe(true);
+    expect(rawMetrics.medianUvPerMeter).toBeGreaterThan(3000);
+
+    const cadMesh = new THREE.Mesh(cadGeo);
+    const pecaCad = makePecaWithAcabamento(fabricUsdz, {
+      sentido_trama: "padrao",
+    });
+    pecaCad.atributos!.usar_projecao_planar = false;
+    pecaCad.atributos!.rotacao_textura_graus = 30;
+
+    const resCad = resolver.applyMaterialToMesh(cadMesh, pecaCad);
+    expect(resCad.tier).toBe(1);
+    expect(resCad.usedUvFallback).toBe(true);
+    expect(cadMesh.geometry).not.toBe(cadGeo);
+
+    const normalizedMetrics = computeMeshUvMetrics(cadMesh.geometry);
+    expect(normalizedMetrics.isUnnormalizedCadScale).toBe(false);
+    expect(normalizedMetrics.medianUvPerMeter).toBeCloseTo(1.0, 2);
+
+    // Wait for async USDZ map load and check additive rotation:
+    // rotacao_padrao_graus (90) + pbr.default_rotation_graus (15) + rotacao_textura_graus (30) = 135 deg
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const cadMat = cadMesh.material as THREE.MeshPhysicalMaterial;
+    expect(cadMat.map).toBeDefined();
+    expect(cadMat.map!.anisotropy).toBe(8);
+    expect(cadMat.map!.rotation).toBeCloseTo(THREE.MathUtils.degToRad(135));
+
+    // 2. Degenerate UV mesh (NaN / collapsed UVs) -> box projection fallback
+    const degenGeo = new THREE.BoxGeometry(1.0, 0.5, 0.5);
+    const degenUv = degenGeo.attributes.uv as THREE.BufferAttribute;
+    for (let i = 0; i < degenUv.count; i += 1) {
+      degenUv.setXY(i, 0.5, 0.5);
+    }
+    expect(computeMeshUvMetrics(degenGeo).isDegenerate).toBe(true);
+    const degenMesh = new THREE.Mesh(degenGeo);
+    const resDegen = resolver.applyMaterialToMesh(degenMesh, pecaCad);
+    expect(resDegen.usedUvFallback).toBe(true);
+    const fixedUv = degenMesh.geometry.getAttribute("uv") as THREE.BufferAttribute;
+    for (let i = 0; i < fixedUv.count; i += 1) {
+      expect(Number.isFinite(fixedUv.getX(i))).toBe(true);
+      expect(Number.isFinite(fixedUv.getY(i))).toBe(true);
+    }
+
+    // 3. Procedural material also honors acabamento.rotacao_padrao_graus
+    const procWood: AcabamentoSummary = {
+      id: "acab-proc-rot",
+      codigo_acabamento: "MAD-ROT-90",
+      categoria: "madeira",
+      descricao: "Madeira Nativa 90",
+      cor_hex: "#9B6F47",
+      codigo_lamina: "LAM-90",
+      cor_codigo: null,
+      brilho: null,
+      textura: null,
+      codigo_tecido: null,
+      parametros_visuais: null,
+      rotacao_padrao_graus: 90,
+    };
+    const normMesh = new THREE.Mesh(new THREE.BoxGeometry(1.0, 0.03, 0.5));
+    resolver.applyMaterialToMesh(
+      normMesh,
+      makePecaWithAcabamento(procWood, { sentido_veio: "comprimento" }),
+    );
+    const procTex = (normMesh.material as THREE.MeshStandardMaterial)
+      .map as THREE.CanvasTexture;
+    expect(procTex.anisotropy).toBe(8);
+    expect(procTex.rotation).toBeCloseTo(Math.PI / 2);
+
+    resolver.dispose();
   });
 });
