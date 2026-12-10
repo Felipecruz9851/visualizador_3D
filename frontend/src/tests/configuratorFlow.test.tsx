@@ -13,7 +13,7 @@ import type {
   RegrasAcabamento,
   SubconjuntoListResponse,
 } from "../api/types";
-import { TopNavBar } from "../components/layout/TopNavBar";
+import { FloatingNavDock } from "../components/layout/FloatingNavDock";
 import { ConfiguratorPage } from "../pages/ConfiguratorPage";
 import { useConfiguratorStore } from "../store/useConfiguratorStore";
 import { UNGROUPED_PARTS_GROUP_KEY } from "../three/configurator/finishFilter";
@@ -107,7 +107,7 @@ function renderConfiguratorApp() {
   return render(
     <QueryClientProvider client={client}>
       <MemoryRouter initialEntries={["/configurador"]}>
-        <TopNavBar />
+        <FloatingNavDock />
         <ConfiguratorPage />
       </MemoryRouter>
     </QueryClientProvider>,
@@ -374,7 +374,7 @@ describe("ConfiguratorPage & Navigation Split (Exibição × Configuração & Ca
     vi.unstubAllGlobals();
   });
 
-  it("renders TopNavBar separated into Exibição and Configuração & Cadastro groups", async () => {
+  it("renders FloatingNavDock separated into Exibição and Configuração & Cadastro groups", async () => {
     renderConfiguratorApp();
 
     const exibicaoGroup = screen.getByTestId("nav-group-exibicao");

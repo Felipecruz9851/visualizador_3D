@@ -164,7 +164,7 @@ export function PartInspectorPanel({
     return (
       <aside
         aria-label="Painel de Inspeção da Peça"
-        className="bg-surface-card border-l border-outline-subtle p-6 flex flex-col justify-center items-center text-center min-h-[240px] lg:min-h-0 h-full overflow-y-auto overscroll-contain [scrollbar-gutter:stable]"
+        className="bg-surface-card border-l border-outline-subtle p-6 flex flex-col justify-center items-center text-center min-h-[240px] lg:min-h-0 h-full overflow-y-auto overscroll-contain lider-scroll-light"
       >
         <p className="text-[11px] font-medium uppercase tracking-[0.08em] text-ink-muted">
           Inspeção da Peça
@@ -215,7 +215,7 @@ export function PartInspectorPanel({
     >
       <div
         data-testid="inspector-scroll"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-5 space-y-5 [scrollbar-gutter:stable]"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain lider-scroll-light p-5 space-y-5"
       >
         {/* Header + Status Pill */}
         <div className="flex items-center justify-between gap-2">

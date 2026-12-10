@@ -417,7 +417,7 @@ export function PartsListPanel({ modelo, pecas }: PartsListPanelProps) {
       {/* Scrollable Parts List */}
       <div
         data-testid="parts-list-scroll"
-        className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3 [scrollbar-gutter:stable]"
+        className="flex-1 min-h-0 overflow-y-auto overscroll-contain lider-scroll-light p-3"
       >
         {!modelo ? (
           <p className="text-xs text-ink-subtle p-3 text-center">

@@ -247,13 +247,10 @@ export function ModelsPartsPage() {
     : null;
 
   return (
-    <main className="mx-auto max-w-[1440px] space-y-6 px-8 py-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-subtle pb-5">
+    <main className="mx-auto w-full max-w-[1320px] space-y-5 px-6 py-6 lg:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-subtle pb-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-ink-subtle">
-            Gestão Técnica & Conciliação Não-Destrutiva
-          </p>
-          <h1 className="mt-1 font-serif text-4xl text-ink-primary md:text-5xl">
+          <h1 className="font-serif text-3xl text-ink-primary">
             Modelos & <span className="italic">Peças</span>
           </h1>
           <p className="mt-1 text-sm text-ink-muted">
@@ -264,7 +261,7 @@ export function ModelsPartsPage() {
         <button
           type="button"
           onClick={() => setIsCreateDialogOpen(true)}
-          className="inline-flex h-12 items-center gap-2 rounded bg-brand-off-black px-6 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black"
+          className="inline-flex h-9 items-center gap-2 rounded bg-brand-off-black px-4 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black"
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
           <span>Cadastrar Modelo (.glb)</span>

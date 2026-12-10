@@ -3,6 +3,7 @@ import { AlertCircle, Eye, EyeOff, Focus } from "lucide-react";
 import { Link, useSearchParams } from "react-router-dom";
 import { useModeloDetail, useModelosList } from "../api/modelos";
 import type { UnidadeMedida } from "../api/types";
+import { BrandLogoLink } from "../components/layout/BrandLogoLink";
 import { PartInspectorPanel } from "../components/viewer/PartInspectorPanel";
 import { PartsListPanel } from "../components/viewer/PartsListPanel";
 import { useViewerStore } from "../store/useViewerStore";
@@ -108,8 +109,9 @@ export function ViewerPage() {
     <main className="flex flex-col flex-1 min-h-0 lg:overflow-hidden bg-brand-off-white">
       {/* Workspace Controls Strip (Model Selector, Visual Unit Switcher, Ignored Toggle, Session Visibility) */}
       <div className="shrink-0 bg-surface-card border-b border-outline-subtle">
-        <div className="w-full px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full min-h-[48px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
+            <BrandLogoLink showDivider />
             <div className="flex items-center gap-2">
               <label
                 htmlFor="viewer-model-select"
@@ -122,7 +124,7 @@ export function ViewerPage() {
                 value={resolvedModeloId ?? ""}
                 onChange={(e) => handleModeloSelect(e.target.value)}
                 disabled={modelos.length === 0}
-                className="h-9 min-w-[220px] max-w-[340px] px-3 rounded border border-outline-base bg-surface-card text-sm font-mono text-ink-primary focus:border-[1.5px] focus:border-brand-off-black focus:outline-none disabled:bg-surface-muted disabled:text-ink-subtle"
+                className="h-8 min-w-[180px] max-w-[210px] xl:max-w-[270px] px-2.5 rounded border border-outline-base bg-surface-card text-sm font-mono text-ink-primary focus:border-[1.5px] focus:border-brand-off-black focus:outline-none disabled:bg-surface-muted disabled:text-ink-subtle"
               >
                 {modelos.length === 0 ? (
                   <option value="">Nenhum modelo cadastrado</option>
@@ -138,7 +140,7 @@ export function ViewerPage() {
             </div>
 
             {activeModelo && (
-              <span className="font-mono text-[11px] px-2 py-0.5 rounded-xs bg-surface-subtle border border-outline-subtle text-ink-muted">
+              <span className="hidden 2xl:inline font-mono text-[11px] text-ink-subtle">
                 v{activeModelo.glb_versao} · sha256:
                 {activeModelo.glb_sha256.slice(0, 8)}
               </span>
@@ -178,7 +180,7 @@ export function ViewerPage() {
             </div>
 
             {/* Quick Session Visibility Controls (Q2 — temporary session state only) */}
-            <div className="hidden md:flex items-center gap-1.5 border-l border-outline-subtle pl-4">
+            <div className="hidden md:flex items-center gap-1 border-l border-outline-subtle pl-3">
               <button
                 type="button"
                 disabled={!selectedIsGeometric}
@@ -187,7 +189,7 @@ export function ViewerPage() {
                     toggleHidePeca(selectedPeca.id);
                   }
                 }}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs border border-outline-subtle text-xs font-medium text-brand-off-black hover:bg-brand-off-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium text-brand-off-black hover:bg-brand-off-white disabled:opacity-40 disabled:cursor-not-allowed transition-colors"
               >
                 {selectedIsHidden ? (
                   <>
@@ -211,10 +213,10 @@ export function ViewerPage() {
                     isolatePeca(selectedPeca.id);
                   }
                 }}
-                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs border text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                className={`inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
                   selectedIsIsolated
-                    ? "bg-brand-off-black text-brand-off-white border-brand-off-black"
-                    : "border-outline-subtle text-brand-off-black hover:bg-brand-off-white"
+                    ? "bg-brand-off-black text-brand-off-white"
+                    : "text-brand-off-black hover:bg-brand-off-white"
                 }`}
               >
                 <Focus className="w-3.5 h-3.5" aria-hidden="true" />
@@ -225,7 +227,7 @@ export function ViewerPage() {
                 type="button"
                 disabled={!activeModelo}
                 onClick={showAllPecas}
-                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs bg-brand-off-white text-xs font-medium text-brand-off-black hover:bg-brand-linho disabled:opacity-40 transition-colors"
+                className="inline-flex items-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium text-ink-muted hover:text-brand-off-black hover:bg-brand-off-white disabled:opacity-40 transition-colors"
               >
                 <span>Mostrar Todas</span>
               </button>
@@ -284,7 +286,7 @@ export function ViewerPage() {
         /* Strict 3-Column Layout: PartsListPanel | Viewport3D | PartInspectorPanel */
         <div
           data-testid="viewer-3col-grid"
-          className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"
+          className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)_320px] xl:grid-cols-[296px_minmax(0,1fr)_336px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"
         >
           <PartsListPanel modelo={activeModelo} pecas={pecas} />
           <Viewport3D modelo={activeModelo} pecas={pecas} />

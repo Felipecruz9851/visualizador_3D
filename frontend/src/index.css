@@ -168,3 +168,122 @@ dialog::backdrop {
     }
   }
 }
+
+/* Modern Web Guidance: Accessibility visually-hidden skip link utility */
+.visually-hidden:where(:not(:focus-within, :active)) {
+  position: absolute !important;
+  clip-path: inset(50%) !important;
+  overflow: hidden !important;
+  width: 1px !important;
+  height: 1px !important;
+  margin: -1px !important;
+  padding: 0 !important;
+  border: 0 !important;
+  white-space: nowrap !important;
+}
+
+/* Modern Web Guidance: Custom scrollbars (>= 3:1 contrast) + independent containment */
+.lider-scroll-light {
+  --scrollbar-thumb: #78716C;
+  --scrollbar-track: transparent;
+  scrollbar-width: thin;
+  scrollbar-color: var(--scrollbar-thumb) var(--scrollbar-track);
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
+
+@supports not (scrollbar-color: auto) {
+  .lider-scroll-light {
+    scrollbar-width: auto;
+  }
+
+  .lider-scroll-light::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  .lider-scroll-light::-webkit-scrollbar-thumb {
+    background: var(--scrollbar-thumb);
+    border-radius: 9999px;
+  }
+
+  .lider-scroll-light::-webkit-scrollbar-track {
+    background: var(--scrollbar-track);
+  }
+}
+
+/* Modern Web Guidance: Floating centered navigation dock with hover/focus expansion */
+.floating-nav-dock {
+  max-inline-size: calc(100dvw - 1.5rem);
+}
+
+.floating-nav-track {
+  scrollbar-width: none;
+}
+
+.floating-nav-track::-webkit-scrollbar {
+  display: none;
+}
+
+.floating-nav-label-wrap {
+  display: grid;
+  grid-template-columns: 0fr;
+  opacity: 0;
+  margin-inline-start: 0;
+}
+
+.floating-nav-label-text {
+  overflow: hidden;
+  white-space: nowrap;
+  min-inline-size: 0;
+}
+
+.floating-nav-dock:is(:hover, :focus-within, [data-expanded="true"]) {
+  padding-inline: 0.625rem;
+  padding-block: 0.375rem;
+  border-color: #D6D3D1;
+  box-shadow: 0 10px 28px rgba(46, 42, 38, 0.11), 0 2px 6px rgba(46, 42, 38, 0.05);
+}
+
+.floating-nav-dock:is(:hover, :focus-within, [data-expanded="true"]) .floating-nav-item {
+  padding-inline: 0.625rem;
+  block-size: 2rem;
+}
+
+.floating-nav-dock:is(:hover, :focus-within, [data-expanded="true"]) .floating-nav-label-wrap {
+  grid-template-columns: 1fr;
+  opacity: 1;
+  margin-inline-start: 0.45rem;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .floating-nav-dock {
+    transition:
+      padding 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 220ms ease-out,
+      border-color 180ms ease-out,
+      background-color 180ms ease-out;
+  }
+
+  .floating-nav-item {
+    transition:
+      padding 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      block-size 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      background-color 160ms ease-out,
+      color 160ms ease-out;
+  }
+
+  .floating-nav-label-wrap {
+    transition:
+      grid-template-columns 240ms cubic-bezier(0.22, 1, 0.36, 1),
+      opacity 180ms ease-out,
+      margin-inline-start 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+@media (forced-colors: active) {
+  .floating-nav-item[aria-current="page"] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}

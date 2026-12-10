@@ -11,6 +11,7 @@ import {
 import type { UnidadeMedida } from "../api/types";
 import { ContourToolsPanel } from "../components/cadastro/ContourToolsPanel";
 import { TopViewPolygonEditor } from "../components/cadastro/TopViewPolygonEditor";
+import { BrandLogoLink } from "../components/layout/BrandLogoLink";
 import {
   rectFootprintFromSize,
   validatePolygon2D,
@@ -218,18 +219,12 @@ export function ModelContoursPage() {
     <main className="flex flex-col flex-1 min-h-0 lg:overflow-hidden bg-brand-off-white">
       {/* Header Strip */}
       <div className="shrink-0 bg-surface-card border-b border-outline-subtle">
-        <div className="w-full px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full min-h-[48px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle block">
-                Configuração & Cadastro
-              </span>
-              <h1 className="font-serif text-xl text-ink-primary leading-tight">
-                Contornos & Planos de Snap
-              </h1>
-            </div>
+            <BrandLogoLink showDivider />
+            <h1 className="sr-only">Contornos & Planos de Snap</h1>
 
-            <div className="flex items-center gap-2 border-l border-outline-subtle pl-3">
+            <div className="flex items-center gap-2">
               <label
                 htmlFor="contour-model-select"
                 className="text-xs font-medium text-ink-muted"
@@ -241,7 +236,7 @@ export function ModelContoursPage() {
                 value={resolvedModeloId ?? ""}
                 onChange={(e) => handleSelectModelo(e.target.value)}
                 disabled={modelos.length === 0}
-                className="h-9 min-w-[220px] max-w-[340px] px-3 rounded border border-outline-base bg-surface-card text-sm font-mono text-ink-primary"
+                className="h-8 min-w-[180px] max-w-[210px] xl:max-w-[270px] px-2.5 rounded border border-outline-base bg-surface-card text-sm font-mono text-ink-primary"
               >
                 {modelos.length === 0 ? (
                   <option value="">Nenhum modelo cadastrado</option>

@@ -147,20 +147,17 @@ export function FinishesPage() {
   };
 
   return (
-    <main className="mx-auto max-w-[1440px] space-y-6 px-8 py-8">
-      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-subtle pb-5">
+    <main className="mx-auto w-full max-w-[1320px] space-y-5 px-6 py-6 lg:px-8">
+      <header className="flex flex-wrap items-end justify-between gap-4 border-b border-outline-subtle pb-4">
         <div>
-          <p className="text-xs font-medium uppercase tracking-widest text-ink-subtle">
-            Padronização de Materiais PBR
-          </p>
-          <h1 className="mt-1 font-serif text-4xl text-ink-primary md:text-5xl">
+          <h1 className="font-serif text-3xl text-ink-primary">
             Catálogo de <span className="italic">Acabamentos</span>
           </h1>
-          <div className="mt-2 flex flex-wrap items-center gap-3 text-sm text-ink-muted">
+          <div className="mt-1.5 flex flex-wrap items-center gap-3 text-sm text-ink-muted">
             <span>
               Gerencie acabamentos de madeira, laca, pintura eletrostática e tecido com proteção contra exclusão em uso.
             </span>
-            <span className="rounded-xs border border-outline-subtle bg-surface-card px-2.5 py-0.5 font-mono text-xs tabular-nums text-ink-primary">
+            <span className="rounded-xs border border-outline-subtle bg-surface-card px-2 py-0.5 font-mono text-xs tabular-nums text-ink-primary">
               {total} {total === 1 ? "material ativo" : "materiais ativos"} · 4
               categorias padronizadas
             </span>
@@ -168,14 +165,14 @@ export function FinishesPage() {
         </div>
 
         {/* §2.4 Mandatory Override: NO "Sincronizar GLB" action here */}
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={() => {
               setDeleteErrorBanner(null);
               setBatchFinishTargetId(editingFinish?.id ?? null);
             }}
-            className="inline-flex h-12 items-center gap-2 rounded border border-outline-strong bg-surface-card px-5 text-sm font-medium text-brand-off-black transition-colors hover:bg-brand-off-white"
+            className="inline-flex h-9 items-center gap-2 rounded border border-outline-strong bg-surface-card px-4 text-sm font-medium text-brand-off-black transition-colors hover:bg-brand-off-white"
           >
             <Layers className="h-4 w-4" aria-hidden="true" />
             <span>Aplicar em Lote</span>
@@ -187,7 +184,7 @@ export function FinishesPage() {
               setDeleteErrorBanner(null);
               setEditingFinish(null);
             }}
-            className="inline-flex h-12 items-center gap-2 rounded bg-brand-off-black px-6 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black"
+            className="inline-flex h-9 items-center gap-2 rounded bg-brand-off-black px-4 text-sm font-medium text-brand-off-white transition-colors duration-[400ms] ease-out hover:bg-brand-eucalipto hover:text-brand-off-black"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
             <span>Novo Acabamento</span>

@@ -156,7 +156,7 @@ export function ContourToolsPanel({
       </div>
 
       {/* Edge Table */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-4 space-y-2">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain lider-scroll-light p-4 space-y-2">
         <div className="flex items-center justify-between">
           <h3 className="text-xs font-semibold uppercase tracking-wider text-ink-muted">
             Faces / Planos de Acoplamento

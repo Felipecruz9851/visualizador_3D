@@ -126,7 +126,7 @@ export function InstanceInspectorPanel({
   return (
     <aside
       aria-label="Inspetor do Produto Selecionado"
-      className="flex flex-col min-h-0 h-full bg-surface-card border-l border-outline-subtle overflow-y-auto overscroll-contain"
+      className="flex flex-col min-h-0 h-full bg-surface-card border-l border-outline-subtle overflow-y-auto overscroll-contain lider-scroll-light"
     >
       <div className="p-4 border-b border-outline-subtle space-y-3">
         <div className="flex items-start justify-between gap-2">

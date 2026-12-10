@@ -9,7 +9,7 @@ import type {
   ModeloResponse,
   PecaResponse,
 } from "../api/types";
-import { TopNavBar } from "../components/layout/TopNavBar";
+import { FloatingNavDock } from "../components/layout/FloatingNavDock";
 import { ViewerPage } from "../pages/ViewerPage";
 import { isPecaVisivelNaCena, useViewerStore } from "../store/useViewerStore";
 
@@ -189,14 +189,14 @@ function renderViewerApp(initialEntry = "/?modeloId=mod-1") {
   return render(
     <QueryClientProvider client={queryClient}>
       <MemoryRouter initialEntries={[initialEntry]}>
-        <TopNavBar />
+        <FloatingNavDock />
         <ViewerPage />
       </MemoryRouter>
     </QueryClientProvider>,
   );
 }
 
-describe("Screen 1 — TopNavBar & ViewerPage", () => {
+describe("Screen 1 — FloatingNavDock & ViewerPage", () => {
   let fetchSpy: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
@@ -238,14 +238,14 @@ describe("Screen 1 — TopNavBar & ViewerPage", () => {
     expect(setDecoderPathSpy).toHaveBeenCalledWith("/draco/");
   });
 
-  it("renders TopNavBar with Lider Design routes, + Novo Modelo CTA, strict 3-column layout, and NO Exportar Cena", async () => {
+  it("renders FloatingNavDock with Lider routes, + Novo Modelo CTA, strict 3-column layout, and NO Exportar Cena", async () => {
     renderViewerApp();
 
     await waitFor(() => {
       expect(screen.getByText("Tampo Principal")).toBeInTheDocument();
     });
 
-    // TopNavBar links and primary CTA
+    // FloatingNavDock links and primary CTA
     const nav = screen.getByRole("navigation", { name: "Principal" });
     expect(within(nav).getByRole("link", { name: "Visualizador 3D" })).toHaveAttribute(
       "href",

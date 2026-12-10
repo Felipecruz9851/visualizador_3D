@@ -138,7 +138,7 @@ export function CatalogAndScenePanel({
       </div>
 
       {/* Tab Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain p-3.5 space-y-3">
+      <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain lider-scroll-light p-3.5 space-y-3">
         {activeTab === "produtos" && (
           <>
             <div className="relative">

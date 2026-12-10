@@ -16,6 +16,7 @@ import type {
 } from "../api/types";
 import { CatalogAndScenePanel } from "../components/configurator/CatalogAndScenePanel";
 import { InstanceInspectorPanel } from "../components/configurator/InstanceInspectorPanel";
+import { BrandLogoLink } from "../components/layout/BrandLogoLink";
 import { useConfiguratorStore } from "../store/useConfiguratorStore";
 import { ConfiguratorViewport3D } from "../three/configurator/ConfiguratorViewport3D";
 
@@ -217,18 +218,12 @@ export function ConfiguratorPage() {
     <main className="flex flex-col flex-1 min-h-0 lg:overflow-hidden bg-brand-off-white">
       {/* Workspace Strip */}
       <div className="shrink-0 bg-surface-card border-b border-outline-subtle">
-        <div className="w-full px-4 lg:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full min-h-[48px] px-4 py-1.5 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-3">
-            <div>
-              <span className="text-[10px] font-semibold uppercase tracking-[0.12em] text-ink-subtle block">
-                Exibição & Montagem
-              </span>
-              <h1 className="font-serif text-xl text-ink-primary leading-tight">
-                Configurador 3D Interativo
-              </h1>
-            </div>
+            <BrandLogoLink showDivider />
+            <h1 className="sr-only">Configurador 3D</h1>
 
-            <div className="flex items-center gap-2 border-l border-outline-subtle pl-3">
+            <div className="flex items-center gap-2">
               <label
                 htmlFor="configurator-ambiente-select"
                 className="text-xs font-medium text-ink-muted"
@@ -239,7 +234,7 @@ export function ConfiguratorPage() {
                 id="configurator-ambiente-select"
                 value={activeAmbienteId ?? ""}
                 onChange={(e) => handleSelectAmbiente(e.target.value)}
-                className="h-9 min-w-[200px] max-w-[300px] px-3 rounded border border-outline-base bg-surface-card text-sm text-ink-primary"
+                className="h-8 min-w-[170px] max-w-[210px] xl:max-w-[260px] px-2.5 rounded border border-outline-base bg-surface-card text-sm text-ink-primary"
               >
                 <option value="">(Composição não salva)</option>
                 {ambientes.map((amb) => (
@@ -344,7 +339,7 @@ export function ConfiguratorPage() {
       {/* Strict 3-Column Layout */}
       <div
         data-testid="configurator-3col-grid"
-        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[300px_minmax(0,1fr)_340px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"
+        className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[280px_minmax(0,1fr)_320px] xl:grid-cols-[296px_minmax(0,1fr)_336px] lg:grid-rows-[minmax(0,1fr)] lg:overflow-hidden"
       >
         <CatalogAndScenePanel modelos={modelos} modelosById={modelosById} />
         <ConfiguratorViewport3D modelosById={modelosById} />
