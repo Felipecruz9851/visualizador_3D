@@ -42,3 +42,7 @@ class GlbInspectionResult:
     sha256: str
     tamanho_bytes: int
     nodes: list[ExtractedNode]
+    total_triangulos: int = 0
+    total_primitives: int = 0
+    total_meshes: int = 0
+    max_triangulos_mesh: int = 0

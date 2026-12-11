@@ -53,6 +53,11 @@ class Modelo3D(Base):
         nullable=True,
         default=None,
     )
+    glb_metricas: Mapped[dict[str, Any] | None] = mapped_column(
+        JSON().with_variant(JSONB(), "postgresql"),
+        nullable=True,
+        default=None,
+    )
     regras_acabamento: Mapped[dict[str, Any] | None] = mapped_column(
         JSON().with_variant(JSONB(), "postgresql"),
         nullable=True,

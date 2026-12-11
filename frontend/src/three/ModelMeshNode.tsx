@@ -24,9 +24,6 @@ import { matchSceneMeshes } from "./meshMatcher";
 import { safeReadNodeExtras } from "./safeExtras";
 import { isPecaVisivelNaCena, useViewerStore } from "../store/useViewerStore";
 
-// Offline local Draco decoder assets in frontend/public/draco/ (no external CDN)
-useGLTF.setDecoderPath("/draco/");
-
 export interface ModelMeshNodeProps {
   glbUrl: string;
   pecas: PecaResponse[];
@@ -86,7 +83,7 @@ export function ModelMeshNode({
   onModelBoundsChange,
   activeSceneBoundsRef,
 }: ModelMeshNodeProps) {
-  const gltf = useGLTF(glbUrl, "/draco/");
+  const gltf = useGLTF(glbUrl, false);
 
   const selectedPecaId = useViewerStore((s) => s.selectedPecaId);
   const hoveredPecaId = useViewerStore((s) => s.hoveredPecaId);
@@ -95,7 +92,6 @@ export function ModelMeshNode({
   const showIgnored = useViewerStore((s) => s.showIgnored);
   const showAxisIndicator = useViewerStore((s) => s.showAxisIndicator);
   const uvPreviewOverrides = useViewerStore((s) => s.uvPreviewOverrides);
-  const explodeFactor = useViewerStore((s) => s.explodeFactor);
   const explodeMode = useViewerStore((s) => s.explodeMode);
   const showExplodeGuides = useViewerStore((s) => s.showExplodeGuides);
   const selectPeca = useViewerStore((s) => s.selectPeca);
@@ -525,13 +521,23 @@ export function ModelMeshNode({
     invalidate();
   }, [syncHelpersAndGuides, invalidate]);
 
+  useEffect(() => {
+    let prev = useViewerStore.getState().explodeFactor;
+    return useViewerStore.subscribe((state) => {
+      if (state.explodeFactor !== prev) {
+        prev = state.explodeFactor;
+        invalidate();
+      }
+    });
+  }, [invalidate]);
+
   useFrame((_, delta) => {
     const prefersReducedMotion =
       typeof window !== "undefined" &&
       typeof window.matchMedia === "function" &&
       window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-    const target = explodeFactor;
+    const target = useViewerStore.getState().explodeFactor;
     let nextFactor = prefersReducedMotion
       ? target
       : THREE.MathUtils.damp(
@@ -558,6 +564,10 @@ export function ModelMeshNode({
       latestOffsetsRef.current = effective;
       lastAppliedRef.current = { factor: nextFactor, plan: explodePlan };
       syncHelpersAndGuides(effective, nextFactor);
+      invalidate();
+    }
+    // Em frameloop="demand", mantem a animacao ate convergir ao alvo.
+    if (nextFactor !== target) {
       invalidate();
     }
   });

@@ -18,9 +18,10 @@ import {
 import { intersectRayWithFloor } from "./dragPlane";
 import { buildEffectivePecasWithOverrides } from "./finishFilter";
 import { defaultMaterialResolver } from "../materialResolver";
+import { mergeInstanceMeshes } from "./performanceMerge";
+import { registerInstanceObject } from "./instanceRegistry";
+import { usePerformanceSettings } from "../../store/usePerformanceSettings";
 import type { Point2D } from "./polygon2d";
-
-useGLTF.setDecoderPath("/draco/");
 
 export interface ProductInstanceNodeProps {
   instance: ConfiguratorInstance;
@@ -185,8 +186,9 @@ export function ProductInstanceNode({
     [modelo.glb_download_url, modelo.glb_versao, modelo.glb_sha256],
   );
 
-  const gltf = useGLTF(glbUrl, "/draco/");
+  const gltf = useGLTF(glbUrl, false);
   const invalidate = useThree((s) => s.invalidate);
+  const performanceMode = usePerformanceSettings((s) => s.performanceMode);
   const detailQuery = useModeloDetail(modelo.id, false);
   const acabamentosQuery = useAcabamentosList({ limit: 200 });
   const pecas = detailQuery.data?.pecas ?? [];
@@ -227,8 +229,27 @@ export function ProductInstanceNode({
 
   useEffect(() => {
     applyModeloPecasToClonedScene(prepared, effectivePecas);
+    const merged = performanceMode
+      ? mergeInstanceMeshes(prepared, effectivePecas)
+      : null;
     invalidate();
-  }, [prepared, effectivePecas, invalidate]);
+    return () => {
+      merged?.dispose();
+    };
+  }, [prepared, effectivePecas, invalidate, performanceMode]);
+
+  useEffect(() => {
+    // Libera refs de geometria derivada ao remover o modulo (dispose so no ultimo usuario).
+    return () => {
+      defaultMaterialResolver.releaseScene(prepared.sceneRoot);
+    };
+  }, [prepared]);
+
+  const groupRef = useRef<THREE.Group>(null);
+  useEffect(() => {
+    if (!groupRef.current) return undefined;
+    return registerInstanceObject(instance.id, groupRef.current);
+  }, [instance.id]);
 
   useEffect(() => {
     return defaultMaterialResolver.subscribe(() => {
@@ -278,6 +299,7 @@ export function ProductInstanceNode({
 
   return (
     <group
+      ref={groupRef}
       position={[instance.posX, instance.posY, instance.posZ]}
       rotation={[0, rotYRad, 0]}
     >

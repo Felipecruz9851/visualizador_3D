@@ -2,19 +2,30 @@ import { useMemo, useState } from "react";
 import {
   AlertTriangle,
   Box,
+  Check,
   Compass,
   Copy,
   Layers,
   Lock,
+  PenTool,
+  Pencil,
   Plus,
   Search,
   Trash2,
   Unlock,
+  X,
 } from "lucide-react";
 import { Link } from "react-router-dom";
-import type { ModeloResponse, SalaModo } from "../../api/types";
+import type { ModeloResponse, ParedeSegmento, SalaModo } from "../../api/types";
 import { useConfiguratorStore } from "../../store/useConfiguratorStore";
+import { formatDimension } from "../../three/boundsCalculator";
 import { createCustomWallFromAngle } from "../../three/configurator/roomPresets";
+import {
+  formatMetersForInput,
+  parseAngleDeg,
+  parseMeasurementToMeters,
+  updateWallByLengthAndAngle,
+} from "../../three/configurator/wallDrawEngine";
 
 export interface CatalogAndScenePanelProps {
   modelos: ModeloResponse[];
@@ -35,7 +46,7 @@ const ROOM_PRESETS: Array<{ value: SalaModo; label: string; hint: string }> = [
   {
     value: "personalizada",
     label: "Personalizada",
-    hint: "Adicione paredes em qualquer ângulo",
+    hint: "Desenhe linhas na vista superior ou insira medidas",
   },
 ];
 
@@ -49,11 +60,19 @@ export function CatalogAndScenePanel({
   const [customStartZ, setCustomStartZ] = useState("-2");
   const [customLength, setCustomLength] = useState("2.5");
   const [customAngleDeg, setCustomAngleDeg] = useState("45");
+  const [editingWallId, setEditingWallId] = useState<string | null>(null);
+  const [editLengthText, setEditLengthText] = useState("");
+  const [editAngleText, setEditAngleText] = useState("");
+  const [editHeightText, setEditHeightText] = useState("");
+  const [editThicknessCmText, setEditThicknessCmText] = useState("");
+  const [editWallError, setEditWallError] = useState<string | null>(null);
 
   const instances = useConfiguratorStore((s) => s.instances);
   const selectedInstanceId = useConfiguratorStore((s) => s.selectedInstanceId);
   const collidingIds = useConfiguratorStore((s) => s.collidingIds);
   const salaConfig = useConfiguratorStore((s) => s.salaConfig);
+  const wallDrawMode = useConfiguratorStore((s) => s.wallDrawMode);
+  const displayUnit = useConfiguratorStore((s) => s.displayUnit);
 
   const addInstance = useConfiguratorStore((s) => s.addInstance);
   const selectInstance = useConfiguratorStore((s) => s.selectInstance);
@@ -65,8 +84,12 @@ export function CatalogAndScenePanel({
   const setSalaDimensions = useConfiguratorStore((s) => s.setSalaDimensions);
   const setMostrarParedes = useConfiguratorStore((s) => s.setMostrarParedes);
   const addCustomWall = useConfiguratorStore((s) => s.addCustomWall);
+  const updateCustomWall = useConfiguratorStore((s) => s.updateCustomWall);
+  const clearAllWalls = useConfiguratorStore((s) => s.clearAllWalls);
   const toggleWallSnap = useConfiguratorStore((s) => s.toggleWallSnap);
   const removeCustomWall = useConfiguratorStore((s) => s.removeCustomWall);
+  const enterWallDrawMode = useConfiguratorStore((s) => s.enterWallDrawMode);
+  const exitWallDrawMode = useConfiguratorStore((s) => s.exitWallDrawMode);
 
   const filteredModelos = useMemo(() => {
     const q = searchTerm.trim().toLowerCase();
@@ -90,6 +113,56 @@ export function CatalogAndScenePanel({
     );
     addCustomWall(wall);
     recomputeCollisions(modelosById);
+  };
+
+  const handleStartEditWall = (wall: ParedeSegmento) => {
+    const len = Math.hypot(wall.x2 - wall.x1, wall.z2 - wall.z1);
+    const ang =
+      ((Math.atan2(wall.z2 - wall.z1, wall.x2 - wall.x1) * 180) / Math.PI +
+        360) %
+      360;
+    setEditingWallId(wall.id);
+    setEditLengthText(formatMetersForInput(len, displayUnit));
+    setEditAngleText(Number(ang.toFixed(1)).toString());
+    setEditHeightText(Number(wall.altura_m.toFixed(2)).toString());
+    setEditThicknessCmText(Math.round(wall.espessura_m * 100).toString());
+    setEditWallError(null);
+  };
+
+  const handleSaveEditWall = (wall: ParedeSegmento) => {
+    const lenM = parseMeasurementToMeters(editLengthText, displayUnit);
+    const angDeg = parseAngleDeg(editAngleText);
+    const heightM = Number(editHeightText.trim().replace(",", "."));
+    const thickCm = Number(editThicknessCmText.trim().replace(",", "."));
+
+    if (lenM === null || lenM < 0.1) {
+      setEditWallError(
+        `Comprimento mínimo: ${formatDimension(100, displayUnit)} ${displayUnit}.`,
+      );
+      return;
+    }
+    if (angDeg === null) {
+      setEditWallError("Ângulo inválido.");
+      return;
+    }
+
+    const updatedGeometry = updateWallByLengthAndAngle(wall, lenM, angDeg);
+    if (!updatedGeometry) {
+      setEditWallError("Segmento fora dos limites permitidos.");
+      return;
+    }
+
+    updateCustomWall(wall.id, {
+      x2: updatedGeometry.x2,
+      z2: updatedGeometry.z2,
+      altura_m:
+        Number.isFinite(heightM) && heightM >= 0.5 ? heightM : wall.altura_m,
+      espessura_m:
+        Number.isFinite(thickCm) && thickCm >= 5 ? thickCm / 100 : wall.espessura_m,
+    });
+    recomputeCollisions(modelosById);
+    setEditingWallId(null);
+    setEditWallError(null);
   };
 
   return (
@@ -380,6 +453,49 @@ export function CatalogAndScenePanel({
                   />
                 </label>
 
+                <div className="rounded border border-outline-subtle bg-surface p-2.5 space-y-2">
+                  <div className="font-medium text-ink-primary">
+                    Vista Superior — Desenho de Paredes
+                  </div>
+                  <p className="text-[11px] text-ink-subtle leading-snug">
+                    Snap ponto a ponto, snap de ângulo e inserção direta de medidas na vista de topo.
+                  </p>
+                  <div className="flex flex-col gap-1.5">
+                    <button
+                      type="button"
+                      aria-pressed={wallDrawMode}
+                      onClick={() =>
+                        wallDrawMode ? exitWallDrawMode() : enterWallDrawMode()
+                      }
+                      className={`w-full inline-flex items-center justify-center gap-1.5 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                        wallDrawMode
+                          ? "bg-brand-secondary-medium text-white"
+                          : "bg-brand-off-black text-brand-off-white hover:bg-brand-eucalipto hover:text-brand-off-black"
+                      }`}
+                    >
+                      <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+                      <span>
+                        {wallDrawMode
+                          ? "Concluir Desenho na Vista Superior"
+                          : "Desenhar Linhas (Vista Superior)"}
+                      </span>
+                    </button>
+                    {salaConfig.paredes.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          clearAllWalls();
+                          setEditingWallId(null);
+                          recomputeCollisions(modelosById);
+                        }}
+                        className="w-full h-7 px-2.5 rounded-xs border border-outline-base bg-surface-card text-[11px] font-medium text-ink-muted hover:text-error-text"
+                      >
+                        Limpar Paredes
+                      </button>
+                    )}
+                  </div>
+                </div>
+
                 {salaConfig.modo !== "personalizada" && (
                   <div className="grid grid-cols-3 gap-2">
                     <label className="space-y-1">
@@ -444,7 +560,7 @@ export function CatalogAndScenePanel({
                 {salaConfig.modo === "personalizada" && (
                   <div className="rounded border border-outline-subtle bg-surface p-2.5 space-y-2">
                     <div className="font-medium text-ink-primary">
-                      Adicionar Parede Angulada
+                      Adicionar Parede Angulada (Coordenadas)
                     </div>
                     <div className="grid grid-cols-2 gap-2">
                       <label className="space-y-0.5">
@@ -489,6 +605,24 @@ export function CatalogAndScenePanel({
                         />
                       </label>
                     </div>
+                    <label className="block space-y-0.5">
+                      <span className="text-[10px] text-ink-muted">Altura padrão (m)</span>
+                      <input
+                        type="number"
+                        step={0.1}
+                        min={0.5}
+                        max={12}
+                        value={salaConfig.altura_parede_m}
+                        onChange={(e) =>
+                          setSalaDimensions(
+                            salaConfig.largura_m,
+                            salaConfig.profundidade_m,
+                            Number(e.target.value) || 2.8,
+                          )
+                        }
+                        className="w-full h-7 px-2 rounded border border-outline-base bg-surface-card font-mono"
+                      />
+                    </label>
                     <button
                       type="button"
                       onClick={handleAddCustomWall}
@@ -500,7 +634,7 @@ export function CatalogAndScenePanel({
                 )}
 
                 {salaConfig.paredes.length > 0 && (
-                  <div className="space-y-1">
+                  <div className="space-y-1.5">
                     <span className="text-[10px] font-semibold uppercase tracking-wider text-ink-muted">
                       Segmentos ({salaConfig.paredes.length})
                     </span>
@@ -511,38 +645,149 @@ export function CatalogAndScenePanel({
                           Math.PI +
                           360) %
                         360;
+                      const isEditing = editingWallId === w.id;
                       return (
                         <div
                           key={w.id}
-                          className="flex items-center justify-between gap-2 rounded border border-outline-subtle bg-surface px-2 py-1.5"
+                          className="rounded border border-outline-subtle bg-surface px-2 py-1.5 space-y-1.5"
                         >
-                          <div className="font-mono text-[11px] text-ink-primary truncate">
-                            #{idx + 1} · {len.toFixed(2)}m · {ang.toFixed(0)}°
-                          </div>
-                          <div className="flex items-center gap-1">
-                            <button
-                              type="button"
-                              aria-pressed={w.snap_habilitado}
-                              onClick={() => toggleWallSnap(w.id)}
-                              className={`h-6 px-2 rounded-xs text-[10px] font-medium border ${
-                                w.snap_habilitado
-                                  ? "bg-brand-secondary-medium text-white border-brand-secondary-medium"
-                                  : "bg-surface-card text-ink-muted border-outline-base"
-                              }`}
-                            >
-                              {w.snap_habilitado ? "Snap" : "Off"}
-                            </button>
-                            {salaConfig.modo === "personalizada" && (
+                          <div className="flex items-center justify-between gap-1.5">
+                            <div className="font-mono text-[11px] text-ink-primary truncate">
+                              #{idx + 1} · {formatDimension(len * 1000, displayUnit)}{" "}
+                              {displayUnit} · {ang.toFixed(0)}°
+                            </div>
+                            <div className="flex items-center gap-1 shrink-0">
+                              <button
+                                type="button"
+                                aria-pressed={w.snap_habilitado}
+                                onClick={() => toggleWallSnap(w.id)}
+                                className={`h-6 px-2 rounded-xs text-[10px] font-medium border ${
+                                  w.snap_habilitado
+                                    ? "bg-brand-secondary-medium text-white border-brand-secondary-medium"
+                                    : "bg-surface-card text-ink-muted border-outline-base"
+                                }`}
+                              >
+                                {w.snap_habilitado ? "Snap" : "Off"}
+                              </button>
+                              <button
+                                type="button"
+                                aria-label="Editar medidas da parede"
+                                onClick={() =>
+                                  isEditing
+                                    ? setEditingWallId(null)
+                                    : handleStartEditWall(w)
+                                }
+                                className="p-1 text-ink-muted hover:text-ink-primary"
+                              >
+                                <Pencil className="w-3 h-3" aria-hidden="true" />
+                              </button>
                               <button
                                 type="button"
                                 aria-label="Remover parede"
-                                onClick={() => removeCustomWall(w.id)}
+                                onClick={() => {
+                                  if (isEditing) setEditingWallId(null);
+                                  removeCustomWall(w.id);
+                                  recomputeCollisions(modelosById);
+                                }}
                                 className="p-1 text-ink-muted hover:text-error-text"
                               >
                                 <Trash2 className="w-3 h-3" aria-hidden="true" />
                               </button>
-                            )}
+                            </div>
                           </div>
+
+                          {isEditing && (
+                            <div className="pt-1.5 border-t border-outline-subtle space-y-1.5">
+                              <div className="grid grid-cols-2 gap-1.5">
+                                <label className="space-y-0.5">
+                                  <span className="text-[10px] text-ink-muted">
+                                    Compr. ({displayUnit})
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label={`Comprimento da parede #${idx + 1} (${displayUnit})`}
+                                    value={editLengthText}
+                                    onChange={(e) => {
+                                      setEditLengthText(e.target.value);
+                                      setEditWallError(null);
+                                    }}
+                                    className="w-full h-7 px-1.5 rounded border border-outline-base bg-surface-card font-mono text-[11px]"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="text-[10px] text-ink-muted">
+                                    Ângulo (°)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label={`Ângulo da parede #${idx + 1} (°)`}
+                                    value={editAngleText}
+                                    onChange={(e) => {
+                                      setEditAngleText(e.target.value);
+                                      setEditWallError(null);
+                                    }}
+                                    className="w-full h-7 px-1.5 rounded border border-outline-base bg-surface-card font-mono text-[11px]"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="text-[10px] text-ink-muted">
+                                    Alt. (m)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label={`Altura da parede #${idx + 1} (m)`}
+                                    value={editHeightText}
+                                    onChange={(e) => setEditHeightText(e.target.value)}
+                                    className="w-full h-7 px-1.5 rounded border border-outline-base bg-surface-card font-mono text-[11px]"
+                                  />
+                                </label>
+                                <label className="space-y-0.5">
+                                  <span className="text-[10px] text-ink-muted">
+                                    Esp. (cm)
+                                  </span>
+                                  <input
+                                    type="text"
+                                    inputMode="decimal"
+                                    aria-label={`Espessura da parede #${idx + 1} (cm)`}
+                                    value={editThicknessCmText}
+                                    onChange={(e) =>
+                                      setEditThicknessCmText(e.target.value)
+                                    }
+                                    className="w-full h-7 px-1.5 rounded border border-outline-base bg-surface-card font-mono text-[11px]"
+                                  />
+                                </label>
+                              </div>
+                              {editWallError && (
+                                <p className="text-[10px] text-error-text font-medium">
+                                  {editWallError}
+                                </p>
+                              )}
+                              <div className="flex items-center justify-end gap-1">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingWallId(null);
+                                    setEditWallError(null);
+                                  }}
+                                  className="inline-flex items-center gap-1 h-6 px-2 rounded-xs border border-outline-base bg-surface-card text-[10px] text-ink-muted hover:text-ink-primary"
+                                >
+                                  <X className="w-3 h-3" aria-hidden="true" />
+                                  <span>Cancelar</span>
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleSaveEditWall(w)}
+                                  className="inline-flex items-center gap-1 h-6 px-2 rounded-xs bg-brand-secondary-medium text-white text-[10px] font-medium"
+                                >
+                                  <Check className="w-3 h-3" aria-hidden="true" />
+                                  <span>Salvar Medida</span>
+                                </button>
+                              </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

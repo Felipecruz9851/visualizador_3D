@@ -22,10 +22,12 @@ import {
   Box,
   Compass,
   Eye,
+  Gauge,
   Grid3X3,
   Layers,
   Magnet,
   Maximize2,
+  PenTool,
   Redo2,
   SlidersHorizontal,
   Undo2,
@@ -44,8 +46,18 @@ import { projectClientPointToFloor } from "./dragPlane";
 import { transformPolygonToWorld } from "./polygon2d";
 import { ProductInstanceNode } from "./ProductInstanceNode";
 import { RoomEnvironmentMesh } from "./RoomEnvironmentMesh";
-import { computeSnapTransform } from "./snapEngine";
+import { PerfProbe, isPerfProbeEnabled } from "../perfProbe";
+import { setInstanceObjectTransform } from "./instanceRegistry";
+import {
+  canvasPerfProps,
+  usePerformanceSettings,
+} from "../../store/usePerformanceSettings";
+import { computeSnapTransform, type SnapResult } from "./snapEngine";
 import { SnapGuidesOverlay3D } from "./SnapGuidesOverlay3D";
+import {
+  TopViewWallDrawOverlay,
+  type TopViewCameraProjection,
+} from "../../components/configurator/TopViewWallDrawOverlay";
 
 export interface ConfiguratorViewport3DProps {
   modelosById: ReadonlyMap<string, ModeloResponse>;
@@ -80,20 +92,24 @@ class ViewportCanvasBoundary extends Component<
 
 function ConfiguratorCameraRig({
   viewMode,
+  wallDrawMode,
   isInteracting,
   cameraResetNonce,
   compositionCenter,
   compositionSpan,
   controlsRef,
   zoomActionRef,
+  onControlsChange,
 }: {
   viewMode: ConfiguratorViewMode;
+  wallDrawMode: boolean;
   isInteracting: boolean;
   cameraResetNonce: number;
   compositionCenter: { x: number; z: number };
   compositionSpan: number;
   controlsRef: React.MutableRefObject<OrbitControlsHandle | null>;
   zoomActionRef: React.MutableRefObject<((factor: number) => void) | null>;
+  onControlsChange?: () => void;
 }) {
   const { camera, size } = useThree();
   const lastStateKeyRef = useRef<string>("");
@@ -193,13 +209,20 @@ function ConfiguratorCameraRig({
       maxZoom={500}
       minPolarAngle={viewMode === "top" ? 0 : 0.05}
       maxPolarAngle={viewMode === "top" ? Math.PI : Math.PI / 2 - 0.03}
+      onChange={onControlsChange}
       mouseButtons={
         viewMode === "top"
-          ? {
-              LEFT: THREE.MOUSE.PAN,
-              MIDDLE: THREE.MOUSE.DOLLY,
-              RIGHT: THREE.MOUSE.PAN,
-            }
+          ? wallDrawMode
+            ? {
+                LEFT: -1 as unknown as THREE.MOUSE,
+                MIDDLE: THREE.MOUSE.PAN,
+                RIGHT: THREE.MOUSE.PAN,
+              }
+            : {
+                LEFT: THREE.MOUSE.PAN,
+                MIDDLE: THREE.MOUSE.DOLLY,
+                RIGHT: THREE.MOUSE.PAN,
+              }
           : {
               LEFT: THREE.MOUSE.ROTATE,
               MIDDLE: THREE.MOUSE.DOLLY,
@@ -230,6 +253,100 @@ type ActiveConfiguratorInteraction =
       hasMoved: boolean;
       hasPushedUndo: boolean;
     };
+
+function InvalidateBridge({
+  invalidateRef,
+}: {
+  invalidateRef: React.MutableRefObject<(() => void) | null>;
+}) {
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    invalidateRef.current = invalidate;
+    return () => {
+      invalidateRef.current = null;
+    };
+  }, [invalidate, invalidateRef]);
+  return null;
+}
+
+function CameraProjectionBridge({
+  viewMode,
+  cameraResetNonce,
+  projectionRef,
+  syncTriggerRef,
+  onSync,
+}: {
+  viewMode: ConfiguratorViewMode;
+  cameraResetNonce: number;
+  projectionRef: React.MutableRefObject<TopViewCameraProjection | null>;
+  syncTriggerRef: React.MutableRefObject<(() => void) | null>;
+  onSync: () => void;
+}) {
+  const camera = useThree((s) => s.camera);
+  const size = useThree((s) => s.size);
+  const gl = useThree((s) => s.gl);
+  const raycasterRef = useRef(new THREE.Raycaster());
+
+  const syncProjection = useCallback(() => {
+    const w = size.width;
+    const h = size.height;
+    if (w <= 0 || h <= 0) {
+      projectionRef.current = null;
+      return;
+    }
+
+    const projectVec = (x: number, z: number) => {
+      const v = new THREE.Vector3(x, 0, z).project(camera);
+      return {
+        x: (v.x * 0.5 + 0.5) * w,
+        y: (-v.y * 0.5 + 0.5) * h,
+      };
+    };
+
+    const p0 = projectVec(0, 0);
+    const px = projectVec(1, 0);
+    const pixelsPerMeter = Math.max(10, Math.hypot(px.x - p0.x, px.y - p0.y));
+
+    projectionRef.current = {
+      width: w,
+      height: h,
+      pixelsPerMeter,
+      project: (pt) => projectVec(pt.x, pt.z),
+      unproject: (clientX, clientY) => {
+        const dom = gl?.domElement;
+        if (!dom) return null;
+        const hit = projectClientPointToFloor(
+          clientX,
+          clientY,
+          dom.getBoundingClientRect(),
+          camera,
+          raycasterRef.current,
+        );
+        return hit ? { x: hit.x, z: hit.z } : null;
+      },
+    };
+    onSync();
+  }, [camera, size.width, size.height, gl, projectionRef, onSync]);
+
+  useEffect(() => {
+    syncTriggerRef.current = syncProjection;
+    syncProjection();
+    return () => {
+      syncTriggerRef.current = null;
+    };
+  }, [syncProjection, syncTriggerRef, viewMode, cameraResetNonce]);
+
+  return null;
+}
+
+type LiveDragState =
+  | {
+      kind: "drag";
+      instanceId: string;
+      patch: { posX: number; posZ: number; rotYDeg: number };
+      snapResult: SnapResult;
+    }
+  | { kind: "rotate"; instanceId: string; rotYDeg: number };
 
 function ConfiguratorPointerDragController({
   activeInteractionRef,
@@ -313,10 +430,22 @@ export function ConfiguratorViewport3D({
   modelosById,
 }: ConfiguratorViewport3DProps) {
   const [snapPopoverOpen, setSnapPopoverOpen] = useState(false);
+  const [projectionVersion, setProjectionVersion] = useState(0);
+  const canvasWrapperRef = useRef<HTMLDivElement | null>(null);
+  const projectionRef = useRef<TopViewCameraProjection | null>(null);
+  const syncProjectionTriggerRef = useRef<(() => void) | null>(null);
   const controlsRef = useRef<OrbitControlsHandle | null>(null);
   const zoomActionRef = useRef<((factor: number) => void) | null>(null);
   const cancelPendingFrameRef = useRef<(() => void) | null>(null);
   const suppressFloorClickRef = useRef(false);
+  const invalidateRef = useRef<(() => void) | null>(null);
+  const liveDragRef = useRef<LiveDragState | null>(null);
+  const lastRotateCommitRef = useRef(0);
+  const performanceMode = usePerformanceSettings((s) => s.performanceMode);
+  const togglePerformanceMode = usePerformanceSettings(
+    (s) => s.togglePerformanceMode,
+  );
+  const perf = canvasPerfProps(performanceMode);
 
   const instances = useConfiguratorStore((s) => s.instances);
   const selectedInstanceId = useConfiguratorStore((s) => s.selectedInstanceId);
@@ -325,10 +454,12 @@ export function ConfiguratorViewport3D({
   const salaConfig = useConfiguratorStore((s) => s.salaConfig);
   const snapConfig = useConfiguratorStore((s) => s.snapConfig);
   const viewMode = useConfiguratorStore((s) => s.viewMode);
+  const wallDrawMode = useConfiguratorStore((s) => s.wallDrawMode);
   const showBoundingBoxes = useConfiguratorStore((s) => s.showBoundingBoxes);
   const showSnapGuides = useConfiguratorStore((s) => s.showSnapGuides);
   const showGrid = useConfiguratorStore((s) => s.showGrid);
   const showFloorShadow = useConfiguratorStore((s) => s.showFloorShadow);
+  const shadowsOn = showFloorShadow && !performanceMode;
   const displayUnit = useConfiguratorStore((s) => s.displayUnit);
   const activeSnapResult = useConfiguratorStore((s) => s.activeSnapResult);
   const collidingIds = useConfiguratorStore((s) => s.collidingIds);
@@ -342,6 +473,7 @@ export function ConfiguratorViewport3D({
     (s) => s.updateInstanceTransform,
   );
   const applyDragTransform = useConfiguratorStore((s) => s.applyDragTransform);
+  const setDragFeedback = useConfiguratorStore((s) => s.setDragFeedback);
   const pushUndoCheckpoint = useConfiguratorStore((s) => s.pushUndoCheckpoint);
   const setDraggingState = useConfiguratorStore((s) => s.setDraggingState);
   const recomputeCollisions = useConfiguratorStore((s) => s.recomputeCollisions);
@@ -350,6 +482,8 @@ export function ConfiguratorViewport3D({
   const redo = useConfiguratorStore((s) => s.redo);
   const updateSnapConfig = useConfiguratorStore((s) => s.updateSnapConfig);
   const setViewMode = useConfiguratorStore((s) => s.setViewMode);
+  const enterWallDrawMode = useConfiguratorStore((s) => s.enterWallDrawMode);
+  const exitWallDrawMode = useConfiguratorStore((s) => s.exitWallDrawMode);
   const toggleBoundingBoxes = useConfiguratorStore((s) => s.toggleBoundingBoxes);
   const toggleSnapGuides = useConfiguratorStore((s) => s.toggleSnapGuides);
   const toggleGrid = useConfiguratorStore((s) => s.toggleGrid);
@@ -385,6 +519,7 @@ export function ConfiguratorViewport3D({
         return;
       }
 
+      if (useConfiguratorStore.getState().wallDrawMode) return;
       if (!selectedInstanceId) return;
       const selected = instances.find((i) => i.id === selectedInstanceId);
       if (!selected) return;
@@ -444,6 +579,7 @@ export function ConfiguratorViewport3D({
 
   const handleStartDrag = useCallback(
     (instanceId: string, hitWorldPoint: THREE.Vector3) => {
+      if (useConfiguratorStore.getState().wallDrawMode) return;
       selectInstance(instanceId);
       const inst = useConfiguratorStore
         .getState()
@@ -472,6 +608,7 @@ export function ConfiguratorViewport3D({
 
   const handleStartRotateGizmo = useCallback(
     (instanceId: string, hitWorldPoint: THREE.Vector3) => {
+      if (useConfiguratorStore.getState().wallDrawMode) return;
       const inst = useConfiguratorStore
         .getState()
         .instances.find((i) => i.id === instanceId);
@@ -527,8 +664,22 @@ export function ConfiguratorViewport3D({
           const step = state.snapConfig.passo_rotacao_graus || 15;
           nextDeg = Math.round(nextDeg / step) * step;
         }
-        updateInstanceTransform(active.instanceId, { rotYDeg: nextDeg });
-        recomputeCollisions(modelosById);
+        // Rotacao ao vivo via ref; o store so recebe commit throttled (colisao) e o valor final.
+        liveDragRef.current = {
+          kind: "rotate",
+          instanceId: active.instanceId,
+          rotYDeg: nextDeg,
+        };
+        setInstanceObjectTransform(active.instanceId, {
+          rotYRad: (nextDeg * Math.PI) / 180,
+        });
+        invalidateRef.current?.();
+        const now = performance.now();
+        if (now - lastRotateCommitRef.current >= 120) {
+          lastRotateCommitRef.current = now;
+          updateInstanceTransform(active.instanceId, { rotYDeg: nextDeg });
+          recomputeCollisions(modelosById);
+        }
         return;
       }
 
@@ -557,21 +708,31 @@ export function ConfiguratorViewport3D({
       });
 
       const snappedDeg = (snapRes.rotYRad * 180) / Math.PI;
-      applyDragTransform(
-        active.instanceId,
-        {
-          posX: Number(snapRes.posX.toFixed(4)),
-          posZ: Number(snapRes.posZ.toFixed(4)),
-          rotYDeg: Number(snappedDeg.toFixed(2)),
-        },
-        snapRes,
-      );
+      const patch = {
+        posX: Number(snapRes.posX.toFixed(4)),
+        posZ: Number(snapRes.posZ.toFixed(4)),
+        rotYDeg: Number(snappedDeg.toFixed(2)),
+      };
+      // Drag por ref: nada de `set` em `instances` ate o pointerup.
+      liveDragRef.current = {
+        kind: "drag",
+        instanceId: active.instanceId,
+        patch,
+        snapResult: snapRes,
+      };
+      setInstanceObjectTransform(active.instanceId, {
+        posX: patch.posX,
+        posZ: patch.posZ,
+        rotYRad: snapRes.rotYRad,
+      });
+      setDragFeedback(snapRes);
+      invalidateRef.current?.();
     },
     [
       modelosById,
       pushUndoCheckpoint,
       updateInstanceTransform,
-      applyDragTransform,
+      setDragFeedback,
       recomputeCollisions,
     ],
   );
@@ -581,6 +742,16 @@ export function ConfiguratorViewport3D({
     if (!active) return;
     activeInteractionRef.current = null;
     cancelPendingFrameRef.current?.();
+    // Persiste no Zustand apenas ao finalizar a acao (pointerup).
+    const live = liveDragRef.current;
+    liveDragRef.current = null;
+    if (live) {
+      if (live.kind === "drag") {
+        applyDragTransform(live.instanceId, live.patch, live.snapResult);
+      } else {
+        updateInstanceTransform(live.instanceId, { rotYDeg: live.rotYDeg });
+      }
+    }
     if (controlsRef.current) {
       controlsRef.current.enabled = true;
     }
@@ -595,7 +766,13 @@ export function ConfiguratorViewport3D({
     }
     setDraggingState(false, null);
     recomputeCollisions(modelosById);
-  }, [setDraggingState, recomputeCollisions, modelosById]);
+  }, [
+    setDraggingState,
+    recomputeCollisions,
+    modelosById,
+    applyDragTransform,
+    updateInstanceTransform,
+  ]);
 
   useEffect(() => {
     const onWindowEnd = () => finishInteraction();
@@ -611,14 +788,33 @@ export function ConfiguratorViewport3D({
 
   // Overall composition bounds (in meters -> formatted in displayUnit)
   const compositionMetrics = useMemo(() => {
+    let wallMinX = Infinity;
+    let wallMaxX = -Infinity;
+    let wallMinZ = Infinity;
+    let wallMaxZ = -Infinity;
+    const hasWalls = salaConfig.mostrar_paredes && salaConfig.paredes.length > 0;
+    if (hasWalls) {
+      for (const w of salaConfig.paredes) {
+        wallMinX = Math.min(wallMinX, w.x1, w.x2);
+        wallMaxX = Math.max(wallMaxX, w.x1, w.x2);
+        wallMinZ = Math.min(wallMinZ, w.z1, w.z2);
+        wallMaxZ = Math.max(wallMaxZ, w.z1, w.z2);
+      }
+    }
+
     if (instances.length === 0) {
+      const wallSpan = hasWalls
+        ? Math.max(wallMaxX - wallMinX, wallMaxZ - wallMinZ)
+        : 0;
+      const wallCx = hasWalls ? (wallMinX + wallMaxX) * 0.5 : 0;
+      const wallCz = hasWalls ? (wallMinZ + wallMaxZ) * 0.5 : 0;
       return {
         widthM: 0,
         heightM: 0,
         depthM: 0,
-        centerX: 0,
-        centerZ: 0,
-        span: Math.max(salaConfig.largura_m, salaConfig.profundidade_m, 5),
+        centerX: wallCx,
+        centerZ: wallCz,
+        span: Math.max(salaConfig.largura_m, salaConfig.profundidade_m, wallSpan, 5),
       };
     }
 
@@ -651,6 +847,9 @@ export function ConfiguratorViewport3D({
     const depthM = Math.max(0, maxZ - minZ);
     const centerX = (minX + maxX) * 0.5;
     const centerZ = (minZ + maxZ) * 0.5;
+    const wallSpan = hasWalls
+      ? Math.max(wallMaxX - wallMinX, wallMaxZ - wallMinZ)
+      : 0;
     return {
       widthM,
       heightM: maxY,
@@ -660,6 +859,7 @@ export function ConfiguratorViewport3D({
       span: Math.max(
         widthM,
         depthM,
+        wallSpan,
         salaConfig.mostrar_paredes ? salaConfig.largura_m : 0,
         salaConfig.mostrar_paredes ? salaConfig.profundidade_m : 0,
         4.5,
@@ -672,6 +872,7 @@ export function ConfiguratorViewport3D({
     salaConfig.largura_m,
     salaConfig.profundidade_m,
     salaConfig.mostrar_paredes,
+    salaConfig.paredes,
   ]);
 
   const snappedPlaneHeight = useMemo(() => {
@@ -773,6 +974,21 @@ export function ConfiguratorViewport3D({
 
             <button
               type="button"
+              onClick={() => (wallDrawMode ? exitWallDrawMode() : enterWallDrawMode())}
+              aria-pressed={wallDrawMode}
+              title="Desenhar paredes em linhas na vista superior"
+              className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                wallDrawMode
+                  ? "bg-brand-secondary-medium text-white border border-brand-secondary-medium"
+                  : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <PenTool className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Desenhar Paredes</span>
+            </button>
+
+            <button
+              type="button"
               onClick={toggleBoundingBoxes}
               aria-pressed={showBoundingBoxes}
               className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
@@ -809,6 +1025,20 @@ export function ConfiguratorViewport3D({
             >
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
               <span>Sombra</span>
+            </button>
+            <button
+              type="button"
+              onClick={togglePerformanceMode}
+              aria-pressed={performanceMode}
+              title="Modo desempenho: DPR 1, sem sombras/MSAA e meshes mescladas por subconjunto"
+              className={`inline-flex items-center gap-1 h-8 px-2.5 rounded-xs text-xs font-medium transition-colors ${
+                performanceMode
+                  ? "bg-brand-off-white text-brand-off-black border border-brand-off-black"
+                  : "text-ink-muted hover:text-ink-primary"
+              }`}
+            >
+              <Gauge className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>Desempenho</span>
             </button>
             <button
               type="button"
@@ -928,12 +1158,23 @@ export function ConfiguratorViewport3D({
       </div>
 
       {/* 3D Canvas */}
-      <div className="relative flex-1 min-h-0 w-full h-full">
+      <div ref={canvasWrapperRef} className="relative flex-1 min-h-0 w-full h-full">
         <ViewportCanvasBoundary resetKey="configurator-canvas">
           <Canvas
-            shadows={showFloorShadow}
-            dpr={[1, 2]}
+            key={performanceMode ? "canvas-perf" : "canvas-full"}
+            frameloop={perf.frameloop}
+            dpr={perf.dpr}
+            gl={perf.gl}
+            shadows={shadowsOn}
           >
+            <InvalidateBridge invalidateRef={invalidateRef} />
+            <CameraProjectionBridge
+              viewMode={viewMode}
+              cameraResetNonce={cameraResetNonce}
+              projectionRef={projectionRef}
+              syncTriggerRef={syncProjectionTriggerRef}
+              onSync={() => setProjectionVersion((v) => v + 1)}
+            />
             {viewMode === "top" ? (
               <OrthographicCamera
                 makeDefault
@@ -950,13 +1191,14 @@ export function ConfiguratorViewport3D({
                 position={[4.2, 3.2, 4.2]}
               />
             )}
+            {isPerfProbeEnabled() && <PerfProbe />}
             <color attach="background" args={["#F6F3EC"]} />
             <hemisphereLight args={["#FFFDF9", "#D6CFC2", 0.65]} />
             <directionalLight
               position={[6, 10, 7]}
               intensity={1.1}
-              castShadow={showFloorShadow}
-              shadow-mapSize={[2048, 2048]}
+              castShadow={shadowsOn}
+              shadow-mapSize={[perf.shadowMapSize, perf.shadowMapSize]}
               shadow-bias={-0.0004}
               shadow-camera-near={0.2}
               shadow-camera-far={40}
@@ -991,6 +1233,7 @@ export function ConfiguratorViewport3D({
               rotation={[-Math.PI / 2, 0, 0]}
               position={[0, 0, 0]}
               onClick={(e) => {
+                if (useConfiguratorStore.getState().wallDrawMode) return;
                 if (suppressFloorClickRef.current) {
                   suppressFloorClickRef.current = false;
                   return;
@@ -1015,7 +1258,7 @@ export function ConfiguratorViewport3D({
               />
             )}
 
-            {showFloorShadow && (
+            {shadowsOn && (
               <mesh
                 rotation={[-Math.PI / 2, 0, 0]}
                 position={[0, -0.004, 0]}
@@ -1083,6 +1326,7 @@ export function ConfiguratorViewport3D({
 
             <ConfiguratorCameraRig
               viewMode={viewMode}
+              wallDrawMode={wallDrawMode}
               isInteracting={isDraggingInstance}
               cameraResetNonce={cameraResetNonce}
               compositionCenter={{
@@ -1092,9 +1336,22 @@ export function ConfiguratorViewport3D({
               compositionSpan={compositionMetrics.span}
               controlsRef={controlsRef}
               zoomActionRef={zoomActionRef}
+              onControlsChange={() => {
+                syncProjectionTriggerRef.current?.();
+              }}
             />
           </Canvas>
         </ViewportCanvasBoundary>
+
+        {wallDrawMode && viewMode === "top" && (
+          <TopViewWallDrawOverlay
+            projectionRef={projectionRef}
+            projectionVersion={projectionVersion}
+            containerRef={canvasWrapperRef}
+            modelosById={modelosById}
+            onInvalidate3D={() => invalidateRef.current?.()}
+          />
+        )}
       </div>
 
       {/* Bottom Floating Camera + Undo/Redo + Shortcuts Hint */}
@@ -1152,11 +1409,25 @@ export function ConfiguratorViewport3D({
         </div>
 
         <div className="pointer-events-auto hidden md:flex items-center gap-2 px-3 py-1.5 rounded bg-surface-card/95 border border-outline-subtle text-[11px] text-ink-muted">
-          <span>Arraste no piso ·</span>
-          <span className="font-mono text-ink-primary">R / Q / E</span>
-          <span>girar ·</span>
-          <span className="font-mono text-ink-primary">Alt</span>
-          <span>soltar snap</span>
+          {wallDrawMode ? (
+            <>
+              <span>Clique: ponto ·</span>
+              <span className="font-mono text-ink-primary">0-9 + Enter</span>
+              <span>medida ·</span>
+              <span className="font-mono text-ink-primary">Dir./Esc</span>
+              <span>encerrar trecho ·</span>
+              <span className="font-mono text-ink-primary">Alt</span>
+              <span>soltar snap</span>
+            </>
+          ) : (
+            <>
+              <span>Arraste no piso ·</span>
+              <span className="font-mono text-ink-primary">R / Q / E</span>
+              <span>girar ·</span>
+              <span className="font-mono text-ink-primary">Alt</span>
+              <span>soltar snap</span>
+            </>
+          )}
         </div>
       </div>
     </section>

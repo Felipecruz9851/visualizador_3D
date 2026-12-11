@@ -13,6 +13,11 @@ import {
   type LocalAxis,
 } from "./grainOrientation";
 import type { MeshNodeLookup, PecaLookup } from "./boundsCalculator";
+import { usePerformanceSettings } from "../store/usePerformanceSettings";
+
+function resolveAnisotropy(): number {
+  return usePerformanceSettings.getState().performanceMode ? 2 : 4;
+}
 
 export const FALLBACK_GRAY_HEX = "#9CA3AF";
 
@@ -501,7 +506,7 @@ function createProceduralCanvasTexture(
   texture.center.set(0.5, 0.5);
   texture.repeat.set(scaleU, scaleV);
   texture.rotation = rotationRad;
-  texture.anisotropy = 8;
+  texture.anisotropy = resolveAnisotropy();
   texture.needsUpdate = true;
   return texture;
 }
@@ -598,11 +603,11 @@ export class MaterialResolver {
     THREE.Mesh,
     THREE.BufferGeometry
   >();
-  private readonly clonedGeometryMap = new WeakMap<
-    THREE.Mesh,
-    THREE.BufferGeometry
+  private readonly meshDerivedKey = new WeakMap<THREE.Mesh, string>();
+  private readonly derivedGeometryCache = new Map<
+    string,
+    { geometry: THREE.BufferGeometry; refs: number }
   >();
-  private readonly clonedGeometries = new Set<THREE.BufferGeometry>();
 
   constructor(options?: MaterialResolverOptions) {
     this.textureLoaderFn =
@@ -650,17 +655,68 @@ export class MaterialResolver {
     return this.originalGeometryMap.get(mesh) ?? mesh.geometry;
   }
 
+  /**
+   * Aponta `mesh.geometry` para uma geometria derivada compartilhada (UV fallback) com
+   * contagem de referencias, ou restaura a original quando `key === null`.
+   * A geometria so recebe `dispose()` quando a ultima mesh que a usa a libera.
+   */
+  private setDerivedGeometry(
+    mesh: THREE.Mesh,
+    origGeometry: THREE.BufferGeometry,
+    key: string | null,
+    factory?: () => THREE.BufferGeometry,
+  ): void {
+    const current = this.meshDerivedKey.get(mesh);
+    if (current === key) {
+      if (key) {
+        const entry = this.derivedGeometryCache.get(key);
+        if (entry && mesh.geometry !== entry.geometry) {
+          mesh.geometry = entry.geometry;
+        }
+      } else if (mesh.geometry !== origGeometry) {
+        mesh.geometry = origGeometry;
+      }
+      return;
+    }
+
+    if (current) {
+      const entry = this.derivedGeometryCache.get(current);
+      if (entry) {
+        entry.refs -= 1;
+        if (entry.refs <= 0) {
+          entry.geometry.dispose();
+          this.derivedGeometryCache.delete(current);
+        }
+      }
+      this.meshDerivedKey.delete(mesh);
+    }
+
+    if (key && factory) {
+      let entry = this.derivedGeometryCache.get(key);
+      if (!entry) {
+        entry = { geometry: factory(), refs: 0 };
+        this.derivedGeometryCache.set(key, entry);
+      }
+      entry.refs += 1;
+      this.meshDerivedKey.set(mesh, key);
+      mesh.geometry = entry.geometry;
+    } else {
+      mesh.geometry = origGeometry;
+    }
+  }
+
   private restoreOriginalGeometry(mesh: THREE.Mesh): void {
-    const origGeo = this.originalGeometryMap.get(mesh);
-    const cloned = this.clonedGeometryMap.get(mesh);
-    if (origGeo && mesh.geometry !== origGeo) {
-      mesh.geometry = origGeo;
-    }
-    if (cloned) {
-      cloned.dispose();
-      this.clonedGeometries.delete(cloned);
-      this.clonedGeometryMap.delete(mesh);
-    }
+    const origGeo = this.originalGeometryMap.get(mesh) ?? mesh.geometry;
+    this.setDerivedGeometry(mesh, origGeo, null);
+  }
+
+  /** Libera as referencias de geometria derivada de uma cena clonada removida do Configurador. */
+  releaseScene(sceneRoot: THREE.Object3D): void {
+    sceneRoot.traverse((obj) => {
+      if ((obj as THREE.Mesh).isMesh === true) {
+        this.restoreOriginalGeometry(obj as THREE.Mesh);
+      }
+    });
   }
 
   private getOrCreateTexture(
@@ -725,8 +781,8 @@ export class MaterialResolver {
     cloned.center.set(0.5, 0.5);
     cloned.repeat.set(uvTransform.scaleU, uvTransform.scaleV);
     cloned.rotation = uvTransform.totalRotationRad;
-    cloned.anisotropy = 8;
-    if (channel === "aoMap") {
+    cloned.anisotropy = resolveAnisotropy();
+    if (channel === "aoMap" || channel === "ormMap") {
       cloned.channel = 0;
     }
     cloned.needsUpdate = true;
@@ -735,11 +791,21 @@ export class MaterialResolver {
   }
 
   private assignTextureChannel(
-    material: THREE.MeshPhysicalMaterial,
+    material: THREE.MeshStandardMaterial,
     channel: string,
     texture: THREE.Texture,
   ): void {
+    const physical = (material as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial
+      ? (material as THREE.MeshPhysicalMaterial)
+      : null;
     switch (channel) {
+      case "ormMap":
+        // R=AO, G=Roughness, B=Metalness: uma unica textura/upload para 3 canais.
+        texture.channel = 0;
+        material.aoMap = texture;
+        material.roughnessMap = texture;
+        material.metalnessMap = texture;
+        break;
       case "map":
         material.map = texture;
         material.color.set("#FFFFFF");
@@ -758,10 +824,12 @@ export class MaterialResolver {
         material.aoMap = texture;
         break;
       case "clearcoatMap":
-        material.clearcoatMap = texture;
+        if (!physical) return;
+        physical.clearcoatMap = texture;
         break;
       case "clearcoatRoughnessMap":
-        material.clearcoatRoughnessMap = texture;
+        if (!physical) return;
+        physical.clearcoatRoughnessMap = texture;
         break;
       case "emissiveMap":
         material.emissiveMap = texture;
@@ -789,22 +857,25 @@ export class MaterialResolver {
     const maps = pbr.maps ?? {};
 
     const hasMap = Boolean(maps.map);
+    const hasOrm = Boolean(maps.ormMap);
     const baseHex = scalars.diffuse_hex ?? acabamento.cor_hex;
     const opacity = scalars.opacity ?? 1;
 
-    const material = new THREE.MeshPhysicalMaterial({
+    // MeshPhysicalMaterial so quando ha clearcoat; Standard e bem mais barato no fragment shader.
+    const needsPhysical =
+      (scalars.clearcoat ?? 0) > 0 ||
+      Boolean(maps.clearcoatMap) ||
+      Boolean(maps.clearcoatRoughnessMap);
+    const baseParams = {
       color: hasMap ? "#FFFFFF" : baseHex,
       roughness:
         params?.roughness ??
         scalars.roughness ??
-        (maps.roughnessMap ? 1.0 : 0.65),
+        (maps.roughnessMap || hasOrm ? 1.0 : 0.65),
       metalness:
         params?.metalness ??
         scalars.metalness ??
-        (maps.metalnessMap ? 1.0 : 0.05),
-      clearcoat: scalars.clearcoat ?? 0,
-      clearcoatRoughness: scalars.clearcoat_roughness ?? 0.2,
-      ior: scalars.ior ?? 1.5,
+        (maps.metalnessMap || hasOrm ? 1.0 : 0.05),
       transparent: opacity < 1 || Boolean(maps.alphaMap),
       opacity,
       emissive: scalars.emissive_hex
@@ -812,9 +883,24 @@ export class MaterialResolver {
         : maps.emissiveMap
           ? new THREE.Color("#FFFFFF")
           : new THREE.Color("#000000"),
-    });
+    };
+    const material: THREE.MeshStandardMaterial = needsPhysical
+      ? new THREE.MeshPhysicalMaterial({
+          ...baseParams,
+          clearcoat: scalars.clearcoat ?? 0,
+          clearcoatRoughness: scalars.clearcoat_roughness ?? 0.2,
+          ior: scalars.ior ?? 1.5,
+        })
+      : new THREE.MeshStandardMaterial(baseParams);
 
     for (const [channel, mapAsset] of Object.entries(maps)) {
+      // Com ORM, os mapas separados de AO/roughness/metalness sao ignorados (evita 3 uploads).
+      if (
+        hasOrm &&
+        (channel === "aoMap" || channel === "roughnessMap" || channel === "metalnessMap")
+      ) {
+        continue;
+      }
       const resolvedUrl = resolveApiUrl(mapAsset.url);
       const baseCached = this.baseImageTextureCache.get(resolvedUrl);
       if (baseCached) {
@@ -928,13 +1014,19 @@ export class MaterialResolver {
             : acabamento.brilho === "acetinado"
               ? 0.25
               : 0;
-        material = new THREE.MeshPhysicalMaterial({
+        const lacaBase = {
           color: acabamento.cor_hex,
           roughness: params?.roughness ?? defaultRoughness,
           metalness: params?.metalness ?? 0.05,
-          clearcoat,
-          clearcoatRoughness: acabamento.brilho === "brilho" ? 0.1 : 0.35,
-        });
+        };
+        material =
+          clearcoat > 0
+            ? new THREE.MeshPhysicalMaterial({
+                ...lacaBase,
+                clearcoat,
+                clearcoatRoughness: acabamento.brilho === "brilho" ? 0.1 : 0.35,
+              })
+            : new THREE.MeshStandardMaterial(lacaBase);
         break;
       }
 
@@ -1029,35 +1121,37 @@ export class MaterialResolver {
           forcePlanar ||
           uvMetrics.isDegenerate
         ) {
-          this.restoreOriginalGeometry(mesh);
-          const projected = createBoxProjectedGeometry(
+          const tileKey = `${tileWidthMeters.toFixed(4)}:${tileHeightMeters.toFixed(4)}`;
+          const metricMode = hasUsdz || forcePlanar;
+          this.setDerivedGeometry(
+            mesh,
             origGeometry,
-            orientation,
-            hasUsdz || forcePlanar
-              ? {
-                  mode: "metric",
-                  tileWidthMeters,
-                  tileHeightMeters,
-                }
-              : undefined,
+            `${origGeometry.uuid}|box|${metricMode ? `metric:${tileKey}` : "norm"}`,
+            () =>
+              createBoxProjectedGeometry(
+                origGeometry,
+                orientation,
+                metricMode
+                  ? {
+                      mode: "metric",
+                      tileWidthMeters,
+                      tileHeightMeters,
+                    }
+                  : undefined,
+              ),
           );
-          this.clonedGeometryMap.set(mesh, projected);
-          this.clonedGeometries.add(projected);
-          mesh.geometry = projected;
           usedUvFallback = true;
         } else if (uvMetrics.isUnnormalizedCadScale) {
-          this.restoreOriginalGeometry(mesh);
-          const normalized = createMetricNormalizedUvGeometry(
+          this.setDerivedGeometry(
+            mesh,
             origGeometry,
-            uvMetrics,
-            {
-              tileWidthMeters,
-              tileHeightMeters,
-            },
+            `${origGeometry.uuid}|cad|${tileWidthMeters.toFixed(4)}:${tileHeightMeters.toFixed(4)}`,
+            () =>
+              createMetricNormalizedUvGeometry(origGeometry, uvMetrics, {
+                tileWidthMeters,
+                tileHeightMeters,
+              }),
           );
-          this.clonedGeometryMap.set(mesh, normalized);
-          this.clonedGeometries.add(normalized);
-          mesh.geometry = normalized;
           usedUvFallback = true;
         } else {
           this.restoreOriginalGeometry(mesh);
@@ -1138,7 +1232,7 @@ export class MaterialResolver {
     return {
       materials: this.materialCache.size,
       textures: this.textureCache.size,
-      clonedGeometries: this.clonedGeometries.size,
+      clonedGeometries: this.derivedGeometryCache.size,
     };
   }
 
@@ -1168,10 +1262,10 @@ export class MaterialResolver {
     }
     this.materialCache.clear();
 
-    for (const geometry of this.clonedGeometries) {
-      geometry.dispose();
+    for (const entry of this.derivedGeometryCache.values()) {
+      entry.geometry.dispose();
     }
-    this.clonedGeometries.clear();
+    this.derivedGeometryCache.clear();
   }
 }
 

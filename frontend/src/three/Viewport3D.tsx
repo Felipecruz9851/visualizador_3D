@@ -35,6 +35,8 @@ import { ExplodeControlPanel } from "../components/viewer/ExplodeControlPanel";
 import { formatDimension, type ModelSceneBounds } from "./boundsCalculator";
 import { hasExplodableSubconjuntos } from "./explodeEngine";
 import { ModelMeshNode } from "./ModelMeshNode";
+import { PerfProbe, isPerfProbeEnabled } from "./perfProbe";
+import { canvasPerfProps, usePerformanceSettings } from "../store/usePerformanceSettings";
 import { useViewerStore } from "../store/useViewerStore";
 
 export interface Viewport3DProps {
@@ -229,6 +231,9 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
   const displayUnit = useViewerStore((s) => s.displayUnit);
   const showGrid = useViewerStore((s) => s.showGrid);
   const showFloorShadow = useViewerStore((s) => s.showFloorShadow);
+  const performanceMode = usePerformanceSettings((s) => s.performanceMode);
+  const perf = canvasPerfProps(performanceMode);
+  const shadowsOn = showFloorShadow && !performanceMode;
   const showAxisIndicator = useViewerStore((s) => s.showAxisIndicator);
   const cameraResetNonce = useViewerStore((s) => s.cameraResetNonce);
   const visibleBounds = useViewerStore((s) => s.visibleBounds);
@@ -461,10 +466,14 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
         <div className="relative flex-1 min-h-0 w-full h-full">
           <ViewportErrorBoundary resetKey={glbUrl}>
             <Canvas
-              shadows={showFloorShadow}
-              dpr={[1, 2]}
+              key={performanceMode ? "canvas-perf" : "canvas-full"}
+              frameloop={perf.frameloop}
+              dpr={perf.dpr}
+              gl={perf.gl}
+              shadows={shadowsOn}
               camera={{ fov: 38, near: 0.01, far: 1000, position: [2.5, 1.8, 2.5] }}
             >
+              {isPerfProbeEnabled() && <PerfProbe />}
               <color attach="background" args={["#F6F3EC"]} />
               <hemisphereLight args={["#FFFDF9", "#D6CFC2", 0.65]} />
               <directionalLight
@@ -474,8 +483,8 @@ export function Viewport3D({ modelo, pecas }: Viewport3DProps) {
                   lightCenterZ + lightScale * 1.6,
                 ]}
                 intensity={1.1}
-                castShadow={showFloorShadow}
-                shadow-mapSize={[2048, 2048]}
+                castShadow={shadowsOn}
+                shadow-mapSize={[perf.shadowMapSize, perf.shadowMapSize]}
                 shadow-bias={-0.0004}
                 shadow-camera-near={Math.max(0.01, lightScale * 0.1)}
                 shadow-camera-far={lightScale * 8}

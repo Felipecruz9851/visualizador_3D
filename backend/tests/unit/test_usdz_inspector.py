@@ -119,7 +119,8 @@ def test_inspect_usdc_crate_extracts_textures_scalars_and_transform() -> None:
     assert result.default_scale_u == pytest.approx(2.5)
     assert result.default_scale_v == pytest.approx(1.5)
     assert result.default_rotation_graus == pytest.approx(30.0)
-    assert set(result.textures.keys()) == {"map", "normalMap", "roughnessMap"}
+    assert set(result.textures.keys()) == {"map", "normalMap", "roughnessMap", "ormMap"}
+    assert result.textures["ormMap"].filename == "orm.png"
     assert result.textures["map"].color_space == "srgb"
     assert result.textures["normalMap"].color_space == "linear"
     assert result.scalars.diffuse_hex == "#A0643C"
@@ -167,3 +168,59 @@ def test_inspect_usdz_rejects_invalid_archives_and_traversal() -> None:
         inspect_usdz_bytes(b"PK\x03\x04" + b"\x00" * 100, max_size_bytes=20)
     assert exc_size.value.status_code == 413
     assert exc_size.value.error_code == "PAYLOAD_TOO_LARGE"
+
+
+def _gray_asset(channel: str, value: int, size: tuple[int, int]):
+    from app.modules.usdz_inspector.schemas import ExtractedTextureAsset
+
+    buf = io.BytesIO()
+    Image.new("L", size, value).save(buf, format="PNG")
+    return ExtractedTextureAsset(
+        channel=channel,
+        filename=f"{channel}.png",
+        content_bytes=buf.getvalue(),
+        mime_type="image/png",
+        width=size[0],
+        height=size[1],
+        color_space="linear",
+        wrap_s="clamp",
+        wrap_t="mirror",
+    )
+
+
+def _orm_pixel(asset) -> tuple[int, ...]:
+    with Image.open(io.BytesIO(asset.content_bytes)) as img:
+        assert img.mode == "RGB"
+        return img.getpixel((0, 0))
+
+
+def test_orm_packs_channels_and_resizes_to_largest() -> None:
+    from app.modules.usdz_inspector.extractor import _pack_orm_texture
+
+    textures = {
+        "aoMap": _gray_asset("aoMap", 10, (16, 16)),
+        "roughnessMap": _gray_asset("roughnessMap", 120, (32, 32)),
+        "metalnessMap": _gray_asset("metalnessMap", 200, (8, 8)),
+    }
+    orm = _pack_orm_texture(textures)
+    assert orm is not None
+    assert (orm.filename, orm.mime_type, orm.color_space) == ("orm.png", "image/png", "linear")
+    assert (orm.width, orm.height) == (32, 32)
+    assert (orm.wrap_s, orm.wrap_t) == ("clamp", "mirror")
+    assert _orm_pixel(orm) == (10, 120, 200)
+
+
+def test_orm_missing_channels_use_fallbacks() -> None:
+    from app.modules.usdz_inspector.extractor import _pack_orm_texture
+
+    only_rough = _pack_orm_texture({"roughnessMap": _gray_asset("roughnessMap", 50, (8, 8))})
+    assert only_rough is not None and _orm_pixel(only_rough) == (255, 50, 0)
+    only_metal = _pack_orm_texture({"metalnessMap": _gray_asset("metalnessMap", 90, (8, 8))})
+    assert only_metal is not None and _orm_pixel(only_metal) == (255, 255, 90)
+
+
+def test_orm_absent_without_ao_roughness_metalness() -> None:
+    from app.modules.usdz_inspector.extractor import _pack_orm_texture
+
+    assert _pack_orm_texture({"map": _gray_asset("map", 1, (8, 8))}) is None
+    assert _pack_orm_texture({}) is None

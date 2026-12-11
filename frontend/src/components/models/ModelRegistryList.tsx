@@ -188,7 +188,31 @@ export function ModelRegistryList({
                             · Ext: {modelo.codigo_produto_externo}
                           </span>
                         ) : null}
-                      </div>
+                       </div>
+
+                      {modelo.tags_otimizacao && modelo.tags_otimizacao.length > 0 ? (
+                        <div
+                          className="mt-2 flex flex-wrap gap-1.5"
+                          data-testid="tags-otimizacao"
+                        >
+                          {modelo.tags_otimizacao.includes("triangulos_altos") ? (
+                            <span
+                              className="rounded-xs border border-warning-border bg-warning-container px-2 py-0.5 text-[11px] font-medium text-warning-text"
+                              title="Acima do teto de triângulos; candidato à otimização"
+                            >
+                              Otimizar: {modelo.glb_metricas?.total_triangulos.toLocaleString("pt-BR")} triângulos
+                            </span>
+                          ) : null}
+                          {modelo.tags_otimizacao.includes("primitives_altas") ? (
+                            <span
+                              className="rounded-xs border border-warning-border bg-warning-container px-2 py-0.5 text-[11px] font-medium text-warning-text"
+                              title="Muitas primitives (draw calls); candidato à otimização"
+                            >
+                              Otimizar: {modelo.glb_metricas?.total_primitives.toLocaleString("pt-BR")} primitives
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
 
                       {modelo.pecas_pendentes_revisao > 0 ||
                       modelo.pecas_ausentes_no_3d > 0 ? (

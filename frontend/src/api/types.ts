@@ -119,11 +119,20 @@ export interface ModeloResponse {
   glb_download_url: string;
   contorno_poligono?: ContornoPoligono | null;
   regras_acabamento?: RegrasAcabamento | null;
+  glb_metricas?: GlbMetricas | null;
+  tags_otimizacao?: string[];
   total_pecas: number;
   pecas_pendentes_revisao: number;
   pecas_ausentes_no_3d: number;
   created_at: string;
   updated_at: string;
+}
+
+export interface GlbMetricas {
+  total_triangulos: number;
+  total_primitives: number;
+  total_meshes: number;
+  max_triangulos_mesh: number;
 }
 
 export type SalaModo =

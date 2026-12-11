@@ -19,6 +19,13 @@ import {
   type SnapEntityInput,
   type SnapResult,
 } from "../three/configurator/snapEngine";
+import {
+  clampWallCoord,
+  DEFAULT_WALL_DRAW_SETTINGS,
+  MAX_WALL_SEGMENTS,
+  MIN_WALL_LENGTH_M,
+  type WallDrawSettings,
+} from "../three/configurator/wallDrawEngine";
 
 export interface ConfiguratorInstance {
   id: string;
@@ -125,6 +132,8 @@ export interface ConfiguratorState {
   salaConfig: SalaConfig;
   snapConfig: SnapConfig;
   viewMode: ConfiguratorViewMode;
+  wallDrawMode: boolean;
+  wallDrawSettings: WallDrawSettings;
   showBoundingBoxes: boolean;
   showSnapGuides: boolean;
   showGrid: boolean;
@@ -185,8 +194,21 @@ export interface ConfiguratorState {
   ) => void;
   setMostrarParedes: (mostrar: boolean) => void;
   addCustomWall: (wall: ParedeSegmento) => void;
+  updateCustomWall: (
+    wallId: string,
+    patch: Partial<
+      Pick<
+        ParedeSegmento,
+        "x1" | "z1" | "x2" | "z2" | "altura_m" | "espessura_m" | "snap_habilitado"
+      >
+    >,
+  ) => void;
+  clearAllWalls: () => void;
   toggleWallSnap: (wallId: string) => void;
   removeCustomWall: (wallId: string) => void;
+  enterWallDrawMode: (options?: { clearExisting?: boolean }) => void;
+  exitWallDrawMode: () => void;
+  updateWallDrawSettings: (patch: Partial<WallDrawSettings>) => void;
 
   updateSnapConfig: (patch: Partial<SnapConfig>) => void;
   setViewMode: (mode: ConfiguratorViewMode) => void;
@@ -197,7 +219,30 @@ export interface ConfiguratorState {
   setDisplayUnit: (unit: UnidadeMedida) => void;
   setDraggingState: (dragging: boolean, snapResult?: SnapResult | null) => void;
   setActiveSnapResult: (snapResult: SnapResult | null) => void;
+  /** Atualiza guias/colisões durante o drag apenas quando a assinatura visual muda (sem tocar `instances`). */
+  setDragFeedback: (snapResult: SnapResult | null) => void;
   triggerCameraReset: () => void;
+}
+
+/** Assinatura visual do snap (ignora posX/posZ/rotYRad, que mudam a cada movimento). */
+export function dragFeedbackSignature(snap: SnapResult | null): string {
+  if (!snap) return "none";
+  const seg = snap.contactSegment
+    ? snap.contactSegment
+        .map((p) => `${p.x.toFixed(3)},${p.z.toFixed(3)}`)
+        .join(";")
+    : "-";
+  return [
+    snap.snapped,
+    snap.rotationAdjusted,
+    snap.targetType,
+    snap.targetId,
+    snap.movingEdgeIndex,
+    snap.targetEdgeIndex,
+    snap.lateralSnapType,
+    snap.planeAngleDeg?.toFixed(1),
+    seg,
+  ].join("|");
 }
 
 function normalizeRotYDeg(deg: number): number {
@@ -225,6 +270,8 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
   salaConfig: cloneSalaConfig(DEFAULT_SALA_CONFIG),
   snapConfig: cloneSnapConfig(DEFAULT_SNAP_CONFIG),
   viewMode: "perspective",
+  wallDrawMode: false,
+  wallDrawSettings: { ...DEFAULT_WALL_DRAW_SETTINGS },
   showBoundingBoxes: true,
   showSnapGuides: true,
   showGrid: true,
@@ -294,6 +341,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
       activeSnapResult: null,
       collidingIds: [],
       isDraggingInstance: false,
+      wallDrawMode: false,
       isDirty: false,
       past: [],
       future: [],
@@ -328,6 +376,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
       activeSnapResult: null,
       collidingIds: [],
       isDraggingInstance: false,
+      wallDrawMode: false,
       isDirty: false,
       past: [],
       future: [],
@@ -656,6 +705,7 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
           mostrar_paredes: modo !== "livre",
           paredes: nextParedes,
         },
+        wallDrawMode: modo === "livre" ? false : state.wallDrawMode,
         isDirty: true,
       };
     });
@@ -696,16 +746,116 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
   },
 
   addCustomWall: (wall) => {
+    set((state) => {
+      if (state.salaConfig.paredes.length >= MAX_WALL_SEGMENTS) {
+        return state;
+      }
+      return {
+        past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
+        future: [],
+        salaConfig: {
+          ...state.salaConfig,
+          modo: "personalizada",
+          mostrar_paredes: true,
+          paredes: [...state.salaConfig.paredes, wall],
+        },
+        isDirty: true,
+      };
+    });
+  },
+
+  updateCustomWall: (wallId, patch) => {
+    set((state) => {
+      const target = state.salaConfig.paredes.find((p) => p.id === wallId);
+      if (!target) return state;
+
+      const nextWall: ParedeSegmento = {
+        ...target,
+        ...patch,
+        x1: clampWallCoord(patch.x1 ?? target.x1),
+        z1: clampWallCoord(patch.z1 ?? target.z1),
+        x2: clampWallCoord(patch.x2 ?? target.x2),
+        z2: clampWallCoord(patch.z2 ?? target.z2),
+        altura_m: Math.min(12, Math.max(0.5, patch.altura_m ?? target.altura_m)),
+        espessura_m: Math.min(1, Math.max(0.05, patch.espessura_m ?? target.espessura_m)),
+      };
+
+      if (Math.hypot(nextWall.x2 - nextWall.x1, nextWall.z2 - nextWall.z1) < MIN_WALL_LENGTH_M) {
+        return state;
+      }
+
+      return {
+        past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
+        future: [],
+        salaConfig: {
+          ...state.salaConfig,
+          modo: "personalizada",
+          mostrar_paredes: true,
+          paredes: state.salaConfig.paredes.map((p) => (p.id === wallId ? nextWall : p)),
+        },
+        isDirty: true,
+      };
+    });
+  },
+
+  clearAllWalls: () => {
+    set((state) => {
+      if (state.salaConfig.paredes.length === 0) return state;
+      return {
+        past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
+        future: [],
+        salaConfig: {
+          ...state.salaConfig,
+          modo: "personalizada",
+          mostrar_paredes: true,
+          paredes: [],
+        },
+        isDirty: true,
+      };
+    });
+  },
+
+  enterWallDrawMode: (options) => {
+    set((state) => {
+      const clearExisting = options?.clearExisting ?? false;
+      const shouldPushUndo = clearExisting && state.salaConfig.paredes.length > 0;
+      return {
+        past: shouldPushUndo
+          ? [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)]
+          : state.past,
+        future: shouldPushUndo ? [] : state.future,
+        wallDrawMode: true,
+        viewMode: "top",
+        selectedInstanceId: null,
+        activeSnapResult: null,
+        salaConfig: {
+          ...state.salaConfig,
+          modo:
+            state.salaConfig.modo === "livre" || clearExisting
+              ? "personalizada"
+              : state.salaConfig.modo,
+          mostrar_paredes: true,
+          paredes: clearExisting ? [] : state.salaConfig.paredes,
+        },
+        isDirty: shouldPushUndo ? true : state.isDirty,
+      };
+    });
+  },
+
+  exitWallDrawMode: () => {
+    set({ wallDrawMode: false });
+  },
+
+  updateWallDrawSettings: (patch) => {
     set((state) => ({
-      past: [...state.past.slice(-(MAX_UNDO_HISTORY - 1)), captureSnapshot(state)],
-      future: [],
-      salaConfig: {
-        ...state.salaConfig,
-        modo: "personalizada",
-        mostrar_paredes: true,
-        paredes: [...state.salaConfig.paredes, wall],
+      wallDrawSettings: {
+        ...state.wallDrawSettings,
+        ...patch,
+        wallThicknessM:
+          patch.wallThicknessM !== undefined
+            ? Math.min(1, Math.max(0.05, patch.wallThicknessM))
+            : state.wallDrawSettings.wallThicknessM,
       },
-      isDirty: true,
     }));
   },
 
@@ -742,7 +892,10 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
   },
 
   setViewMode: (mode) => {
-    set({ viewMode: mode });
+    set((state) => ({
+      viewMode: mode,
+      wallDrawMode: mode === "perspective" ? false : state.wallDrawMode,
+    }));
   },
 
   toggleBoundingBoxes: () => {
@@ -779,6 +932,21 @@ export const useConfiguratorStore = create<ConfiguratorState>((set, get) => ({
       activeSnapResult: snapResult,
       collidingIds: snapResult ? snapResult.collidingIds : state.collidingIds,
     }));
+  },
+
+  setDragFeedback: (snapResult) => {
+    const prev = get();
+    const nextColliding = snapResult ? snapResult.collidingIds : prev.collidingIds;
+    const sameColliding =
+      nextColliding.length === prev.collidingIds.length &&
+      nextColliding.every((id, i) => id === prev.collidingIds[i]);
+    if (
+      sameColliding &&
+      dragFeedbackSignature(snapResult) === dragFeedbackSignature(prev.activeSnapResult)
+    ) {
+      return;
+    }
+    set({ activeSnapResult: snapResult, collidingIds: nextColliding });
   },
 
   triggerCameraReset: () => {

@@ -3,6 +3,7 @@
 import logging
 import re
 import uuid
+from typing import Any
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import UUID
@@ -91,6 +92,16 @@ async def read_upload_with_limit(upload: UploadFile, max_size_bytes: int) -> byt
             )
         chunks.append(chunk)
     return b"".join(chunks)
+
+
+def build_glb_metricas(inspection: Any) -> dict[str, int]:
+    """Serialize geometry budget metrics from a GlbInspectionResult."""
+    return {
+        "total_triangulos": inspection.total_triangulos,
+        "total_primitives": inspection.total_primitives,
+        "total_meshes": inspection.total_meshes,
+        "max_triangulos_mesh": inspection.max_triangulos_mesh,
+    }
 
 
 def _node_to_peca(modelo_id: UUID, node: ExtractedNode) -> Peca3D:
@@ -236,6 +247,7 @@ class ModeloService:
             glb_tamanho_bytes=inspection.tamanho_bytes,
             glb_sha256=inspection.sha256,
             glb_versao=1,
+            glb_metricas=build_glb_metricas(inspection),
         )
         pecas = [_node_to_peca(modelo_id, node) for node in inspection.nodes]
 
@@ -462,6 +474,7 @@ class ModeloService:
             modelo.glb_tamanho_bytes = inspection.tamanho_bytes
             modelo.glb_sha256 = inspection.sha256
             modelo.glb_versao = versao_nova
+            modelo.glb_metricas = build_glb_metricas(inspection)
 
             extracted_by_name = {node.node_name_3d: node for node in inspection.nodes}
             matched_names: set[str] = set()

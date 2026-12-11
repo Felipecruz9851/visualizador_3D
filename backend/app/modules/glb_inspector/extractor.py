@@ -431,6 +431,22 @@ def _resolve_root_nodes(gltf: GLTF2) -> list[int]:
     return [idx for idx in range(len(nodes)) if idx not in child_indices]
 
 
+def _primitive_triangle_count(gltf: GLTF2, prim: object) -> int:
+    """Count triangles from accessor counts (no buffer decode)."""
+    mode = getattr(prim, "mode", None)
+    mode = 4 if mode is None else mode
+    if mode not in (4, 5, 6):
+        return 0
+    accessors = gltf.accessors or []
+    idx = getattr(prim, "indices", None)
+    if idx is None:
+        idx = _extract_position_accessor_idx(prim)
+    if idx is None or idx < 0 or idx >= len(accessors):
+        return 0
+    count = int(accessors[idx].count or 0)
+    return count // 3 if mode == 4 else max(0, count - 2)
+
+
 def inspect_glb_bytes(
     data: bytes,
     max_size_bytes: int = DEFAULT_MAX_GLB_SIZE_BYTES,
@@ -450,7 +466,7 @@ def inspect_glb_bytes(
     visited_nodes: set[int] = set()
     primitive_cache: dict[tuple[int, int], np.ndarray] = {}
     extracted_nodes: list[ExtractedNode] = []
-
+    metrics = {"triangles": 0, "primitives": 0, "meshes": 0, "max_mesh": 0}
     def _visit(node_idx: int, parent_world: np.ndarray, path_segments: list[str]) -> None:
         if node_idx < 0 or node_idx >= len(nodes):
             raise _invalid_glb(f"Índice de nó glTF inválido na hierarquia: {node_idx}.")
@@ -473,6 +489,13 @@ def inspect_glb_bytes(
                 raise _invalid_glb(f"Nó {node_idx} referencia malha inexistente ({node.mesh}).")
 
             mesh_def = meshes[node.mesh]
+            mesh_tris = sum(
+                _primitive_triangle_count(gltf, p) for p in (mesh_def.primitives or ())
+            )
+            metrics["triangles"] += mesh_tris
+            metrics["primitives"] += len(mesh_def.primitives or ())
+            metrics["meshes"] += 1
+            metrics["max_mesh"] = max(metrics["max_mesh"], mesh_tris)
             world_verts_chunks: list[np.ndarray] = []
             valid_primitives = []
 
@@ -540,4 +563,8 @@ def inspect_glb_bytes(
         sha256=sha256,
         tamanho_bytes=size_bytes,
         nodes=extracted_nodes,
+        total_triangulos=metrics["triangles"],
+        total_primitives=metrics["primitives"],
+        total_meshes=metrics["meshes"],
+        max_triangulos_mesh=metrics["max_mesh"],
     )

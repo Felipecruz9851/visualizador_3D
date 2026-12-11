@@ -36,6 +36,7 @@ _CHANNEL_FILE_STEMS: dict[str, str] = {
     "clearcoatRoughnessMap": "clearcoat_roughness",
     "emissiveMap": "emissive",
     "alphaMap": "alpha",
+    "ormMap": "orm",
 }
 
 _PREVIEW_SURFACE_INPUTS: dict[str, tuple[str, TextureColorSpace]] = {
@@ -369,6 +370,45 @@ def _encode_png_texture(
             wrap_t=wrap_t,
         ),
         avg_hex,
+    )
+
+
+def _pack_orm_texture(
+    textures: dict[str, ExtractedTextureAsset],
+    max_texture_dim: int = DEFAULT_MAX_TEXTURE_DIM,
+) -> ExtractedTextureAsset | None:
+    """Pack AO (R), Roughness (G), Metalness (B) into a linear orm.png; None if no source map."""
+    sources = [textures.get(k) for k in ("aoMap", "roughnessMap", "metalnessMap")]
+    present = [s for s in sources if s is not None]
+    if not present:
+        return None
+    size_w = min(max_texture_dim, max(s.width for s in present))
+    size_h = min(max_texture_dim, max(s.height for s in present))
+    defaults = (255, 255, 0)
+    bands: list[Image.Image] = []
+    for src, default in zip(sources, defaults, strict=True):
+        if src is None:
+            bands.append(Image.new("L", (size_w, size_h), default))
+            continue
+        with Image.open(io.BytesIO(src.content_bytes)) as img:
+            band = img.convert("L")
+            if band.size != (size_w, size_h):
+                band = band.resize((size_w, size_h), Image.Resampling.LANCZOS)
+            bands.append(band.copy())
+    merged = Image.merge("RGB", bands)
+    buf = io.BytesIO()
+    merged.save(buf, format="PNG", optimize=True)
+    first = present[0]
+    return ExtractedTextureAsset(
+        channel="ormMap",
+        filename="orm.png",
+        content_bytes=buf.getvalue(),
+        mime_type="image/png",
+        width=size_w,
+        height=size_h,
+        color_space="linear",
+        wrap_s=first.wrap_s,
+        wrap_t=first.wrap_t,
     )
 
 
@@ -741,6 +781,10 @@ def inspect_usdz_bytes(
                 "foi encontrado no arquivo .usdz."
             ),
         )
+
+    orm_asset = _pack_orm_texture(textures)
+    if orm_asset is not None:
+        textures["ormMap"] = orm_asset
 
     preview_asset = _create_preview_asset(textures, scalars.diffuse_hex)
 

@@ -62,7 +62,7 @@ vi.mock("@react-three/drei", async () => {
   };
 });
 
-// Import after mocks so module-level useGLTF.setDecoderPath("/draco/") is captured
+// Import after mocks
 import "../three/ModelMeshNode";
 
 function makeModelo(overrides: Partial<ModeloResponse> = {}): ModeloResponse {
@@ -234,8 +234,8 @@ describe("Screen 1 — FloatingNavDock & ViewerPage", () => {
     vi.stubGlobal("fetch", fetchSpy);
   });
 
-  it("configures offline Draco decoder path at module level", () => {
-    expect(setDecoderPathSpy).toHaveBeenCalledWith("/draco/");
+  it("does not configure a Draco decoder (backend rejects Draco GLB)", () => {
+    expect(setDecoderPathSpy).not.toHaveBeenCalled();
   });
 
   it("renders FloatingNavDock with Lider routes, + Novo Modelo CTA, strict 3-column layout, and NO Exportar Cena", async () => {

@@ -10,6 +10,7 @@ from app.modules.acabamentos.schemas import (
     MaterialPbrSummary,
     build_material_pbr_fields,
 )
+from app.core.config import get_settings
 from app.modules.modelos.geometry_validator import validate_and_normalize_polygon
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
@@ -225,6 +226,38 @@ class ContornoPoligonoUpdateRequest(BaseModel):
         return self
 
 
+class GlbMetricasSchema(BaseModel):
+    """Geometry budget metrics captured at upload (accessor counts, no buffer decode)."""
+
+    model_config = ConfigDict(extra="ignore", from_attributes=True)
+
+    total_triangulos: int = Field(ge=0)
+    total_primitives: int = Field(ge=0)
+    total_meshes: int = Field(ge=0)
+    max_triangulos_mesh: int = Field(ge=0)
+
+
+TAG_TRIANGULOS_ALTOS = "triangulos_altos"
+TAG_PRIMITIVES_ALTAS = "primitives_altas"
+
+
+def compute_tags_otimizacao(
+    metricas: GlbMetricasSchema | None,
+    *,
+    max_triangulos: int,
+    max_primitives: int,
+) -> list[str]:
+    """Non-blocking optimization tags for models exceeding configured geometry budgets."""
+    if metricas is None:
+        return []
+    tags: list[str] = []
+    if metricas.total_triangulos > max_triangulos:
+        tags.append(TAG_TRIANGULOS_ALTOS)
+    if metricas.total_primitives > max_primitives:
+        tags.append(TAG_PRIMITIVES_ALTAS)
+    return tags
+
+
 class ModeloResponse(BaseModel):
     """Serialized Modelo3D representation with derived part counters."""
 
@@ -243,6 +276,8 @@ class ModeloResponse(BaseModel):
     glb_download_url: str
     contorno_poligono: ContornoPoligonoSchema | None = None
     regras_acabamento: RegrasAcabamentoSchema | None = None
+    glb_metricas: GlbMetricasSchema | None = None
+    tags_otimizacao: list[str] = Field(default_factory=list)
     total_pecas: int = Field(ge=0)
     pecas_pendentes_revisao: int = Field(ge=0)
     pecas_ausentes_no_3d: int = Field(ge=0)
@@ -423,6 +458,9 @@ def build_modelo_response(
         if raw_regras is not None
         else None
     )
+    raw_metricas = getattr(modelo, "glb_metricas", None)
+    metricas = GlbMetricasSchema.model_validate(raw_metricas) if raw_metricas else None
+    _settings = get_settings()
     return ModeloResponse(
         id=modelo.id,
         cod_modelo=modelo.cod_modelo,
@@ -437,6 +475,12 @@ def build_modelo_response(
         glb_download_url=f"/api/v1/modelos/{modelo.id}/glb",
         contorno_poligono=contorno,
         regras_acabamento=regras,
+        glb_metricas=metricas,
+        tags_otimizacao=compute_tags_otimizacao(
+            metricas,
+            max_triangulos=_settings.GLB_ALERTA_TRIANGULOS,
+            max_primitives=_settings.GLB_ALERTA_PRIMITIVES,
+        ),
         total_pecas=total_pecas,
         pecas_pendentes_revisao=pecas_pendentes_revisao,
         pecas_ausentes_no_3d=pecas_ausentes_no_3d,

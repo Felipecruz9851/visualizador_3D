@@ -417,7 +417,7 @@ describe("grainOrientation & materialResolver", () => {
       maxU = Math.max(maxU, uvAttr.getX(i));
     }
     expect(maxU).toBeCloseTo(2.0);
-    expect(matA.map!.anisotropy).toBe(8);
+    expect(matA.map!.anisotropy).toBe(4);
 
     unsub();
     usdzResolver.dispose();
@@ -498,7 +498,7 @@ describe("grainOrientation & materialResolver", () => {
     await new Promise((resolve) => setTimeout(resolve, 0));
     const cadMat = cadMesh.material as THREE.MeshPhysicalMaterial;
     expect(cadMat.map).toBeDefined();
-    expect(cadMat.map!.anisotropy).toBe(8);
+    expect(cadMat.map!.anisotropy).toBe(4);
     expect(cadMat.map!.rotation).toBeCloseTo(THREE.MathUtils.degToRad(135));
 
     // 2. Degenerate UV mesh (NaN / collapsed UVs) -> box projection fallback
@@ -539,7 +539,7 @@ describe("grainOrientation & materialResolver", () => {
     );
     const procTex = (normMesh.material as THREE.MeshStandardMaterial)
       .map as THREE.CanvasTexture;
-    expect(procTex.anisotropy).toBe(8);
+    expect(procTex.anisotropy).toBe(4);
     expect(procTex.rotation).toBeCloseTo(Math.PI / 2);
 
     resolver.dispose();

@@ -39,8 +39,6 @@ import {
   type Point2D,
 } from "../../three/configurator/polygon2d";
 
-useGLTF.setDecoderPath("/draco/");
-
 export type PolygonEditorTool = "edit" | "draw" | "edges";
 
 export interface TopViewPolygonEditorProps {
@@ -120,7 +118,7 @@ function EditorGlbContent({
   pecas: PecaResponse[];
   onPrepared: (prepared: PreparedClonedModel) => void;
 }) {
-  const gltf = useGLTF(glbUrl, "/draco/");
+  const gltf = useGLTF(glbUrl, false);
   const prepared = useMemo(() => prepareNormalizedClonedModel(gltf), [gltf]);
 
   useEffect(() => {
@@ -653,7 +651,8 @@ export function TopViewPolygonEditor({
           {viewKind === "top" ? (
             <Canvas
               orthographic
-              dpr={[1, 2]}
+              frameloop="demand"
+              dpr={[1, 1.5]}
               camera={{ position: [0, 30, 0], up: [0, 0, -1], near: 0.01, far: 200 }}
             >
               <color attach="background" args={["#F6F3EC"]} />
@@ -689,7 +688,8 @@ export function TopViewPolygonEditor({
           ) : (
             <Canvas
               shadows
-              dpr={[1, 2]}
+              frameloop="demand"
+              dpr={[1, 1.5]}
               camera={{ fov: 38, near: 0.01, far: 200, position: [2.2, 1.7, 2.2] }}
             >
               <color attach="background" args={["#F6F3EC"]} />

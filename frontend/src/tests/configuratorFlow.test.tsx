@@ -535,4 +535,98 @@ describe("ConfiguratorPage & Navigation Split (Exibição × Configuração & Ca
     await user.click(within(inspector).getByRole("button", { name: /Restaurar padrão/i }));
     expect(useConfiguratorStore.getState().instances[0].materialOverrides).toEqual({});
   });
+
+  it("opens top-view line wall creator when generating walls, toggles snaps, edits wall measurements inline, and exits on 3D view", async () => {
+    const user = userEvent.setup();
+    renderConfiguratorApp();
+
+    await waitFor(() => {
+      expect(screen.getByText("Sofá Angular")).toBeInTheDocument();
+    });
+
+    // Open Ambiente tab and generate rectangular walls
+    await user.click(screen.getByRole("button", { name: "Ambiente" }));
+    await user.click(screen.getByRole("button", { name: /Sala Retangular/i }));
+    expect(useConfiguratorStore.getState().salaConfig.paredes).toHaveLength(4);
+
+    // Top-view line creator button is visible in the wall panel
+    const drawLinesBtn = screen.getByRole("button", {
+      name: /Desenhar Linhas \(Vista Superior\)/i,
+    });
+    await user.click(drawLinesBtn);
+
+    // Switches to top view and enables wallDrawMode
+    expect(useConfiguratorStore.getState().wallDrawMode).toBe(true);
+    expect(useConfiguratorStore.getState().viewMode).toBe("top");
+
+    // Top-view CAD toolbar & measurement form render
+    const toolbar = screen.getByRole("toolbar", {
+      name: /Ferramentas de desenho de paredes/i,
+    });
+    expect(toolbar).toBeInTheDocument();
+    expect(screen.getByLabelText(/Comprimento \(cm\)/i)).toBeInTheDocument();
+    expect(screen.getByLabelText(/Ângulo \(°\)/i)).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /Aplicar Medida/i }),
+    ).toBeInTheDocument();
+
+    // Toggle Snap Ponto, Snap Ângulo and select 45° angle step
+    const snapPontoBtn = within(toolbar).getByRole("button", {
+      name: "Snap Ponto",
+    });
+    const snapAnguloBtn = within(toolbar).getByRole("button", {
+      name: "Snap Ângulo",
+    });
+    const step45Btn = within(toolbar).getByRole("button", { name: "45°" });
+
+    await user.click(snapPontoBtn);
+    expect(useConfiguratorStore.getState().wallDrawSettings.pointSnap).toBe(false);
+    await user.click(snapPontoBtn);
+    expect(useConfiguratorStore.getState().wallDrawSettings.pointSnap).toBe(true);
+
+    await user.click(snapAnguloBtn);
+    expect(useConfiguratorStore.getState().wallDrawSettings.angleSnap).toBe(false);
+    await user.click(step45Btn);
+    expect(useConfiguratorStore.getState().wallDrawSettings.angleStepDeg).toBe(45);
+    expect(useConfiguratorStore.getState().wallDrawSettings.angleSnap).toBe(true);
+
+    // Edit wall segment #1 measurements inline in the Ambiente panel
+    const editButtons = screen.getAllByRole("button", {
+      name: /Editar medidas da parede/i,
+    });
+    await user.click(editButtons[0]);
+
+    const segLengthInput = screen.getByLabelText(
+      /Comprimento da parede #1 \(cm\)/i,
+    );
+    const segAngleInput = screen.getByLabelText(/Ângulo da parede #1 \(°\)/i);
+    await user.clear(segLengthInput);
+    await user.type(segLengthInput, "450");
+    await user.clear(segAngleInput);
+    await user.type(segAngleInput, "30");
+    await user.click(screen.getByRole("button", { name: /Salvar Medida/i }));
+
+    const updatedWall = useConfiguratorStore.getState().salaConfig.paredes[0];
+    const updatedLen = Math.hypot(
+      updatedWall.x2 - updatedWall.x1,
+      updatedWall.z2 - updatedWall.z1,
+    );
+    const updatedAng =
+      ((Math.atan2(
+        updatedWall.z2 - updatedWall.z1,
+        updatedWall.x2 - updatedWall.x1,
+      ) *
+        180) /
+        Math.PI +
+        360) %
+      360;
+    expect(updatedLen).toBeCloseTo(4.5, 2);
+    expect(updatedAng).toBeCloseTo(30, 1);
+    expect(useConfiguratorStore.getState().salaConfig.modo).toBe("personalizada");
+
+    // Switching back to 3D perspective exits wallDrawMode
+    await user.click(screen.getByRole("button", { name: "3D" }));
+    expect(useConfiguratorStore.getState().viewMode).toBe("perspective");
+    expect(useConfiguratorStore.getState().wallDrawMode).toBe(false);
+  });
 });
